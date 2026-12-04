@@ -4,6 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Budget Tracker</title>
+    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+    <link rel="icon" href="/static/favicon-32.png" type="image/png" sizes="32x32">
+    <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
     <script>
         // Applied before CSS/paint so there's no flash of the wrong theme.
         (function () {
@@ -940,6 +943,7 @@
                     </div>
                     <div class="view-header-actions">
                         <button class="btn btn-secondary" onclick="triggerRecategorize(this)">Re-apply Rules</button>
+                        <button class="btn btn-secondary" onclick="addDefaultCategories(this)" title="Adds the suggested categories that are missing; existing ones stay as they are">+ Default categories</button>
                         <button class="btn btn-primary" onclick="showAddCategoryModal()">
                             <span>+ Add Category</span>
                         </button>

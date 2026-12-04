@@ -203,7 +203,7 @@ def get_categories(
     for category in categories:
         cat_response = schemas.CategoryResponse.model_validate(category)
         cat_response.transaction_count = len(category.transactions)
-        cat_response.total_amount = sum(t.amount for t in category.transactions)
+        cat_response.total_amount = sum((t.amount for t in category.transactions), Decimal("0"))
         category_responses.append(cat_response)
 
     return category_responses
@@ -222,6 +222,13 @@ def get_category(category_id: int, db: Session = Depends(get_db)):
 def create_category(category: schemas.CategoryCreate, db: Session = Depends(get_db)):
     """Create a new category."""
     return crud.create_category(db, category)
+
+
+@app.post("/api/categories/defaults")
+def add_default_categories(db: Session = Depends(get_db)):
+    """Add whichever default categories are missing; never changes existing ones."""
+    added = crud.add_default_categories(db)
+    return {"added": [category.name for category in added]}
 
 
 @app.put("/api/categories/{category_id}", response_model=schemas.CategoryResponse)

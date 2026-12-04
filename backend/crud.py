@@ -94,6 +94,43 @@ def get_category(db: Session, category_id: int) -> Optional[models.Category]:
     return db.query(models.Category).filter(models.Category.id == category_id).first()
 
 
+# Default expense/income categories, with colors and icons already tuned through real use,
+# so a new user gets a dashboard that looks finished. Names are the English keys the UI
+# translates (category:<name> in locales/es.js).
+DEFAULT_CATEGORIES = [
+    # (name, type, color, icon)
+    ("Supermarket", "expense", "#56B35C", "🍅"),
+    ("Restaurants", "expense", "#E356E6", "🍛"),
+    ("Takeout", "expense", "#8F0015", "🍟"),
+    ("Transportation", "expense", "#E10E0E", "🚗"),
+    ("Entertainment", "expense", "#FFDD00", "🥂"),
+    ("Shopping", "expense", "#80FF00", "👕"),
+    ("Health", "expense", "#347A1A", "🩻"),
+    ("Utilities", "expense", "#6A92E2", "🚰"),
+    ("Home Services", "expense", "#6B7280", "📁"),
+    ("Rent/Mortgage", "expense", "#FFA200", "🏡"),
+    ("Subscriptions", "expense", "#141AC2", "📺"),
+    ("Seguros Tarjetas", "expense", "#6B7280", "💳"),
+    ("Transactions", "expense", "#FFD666", "💸"),
+    ("Salary", "income", "#7696D6", "💰"),
+    ("Other Income", "income", "#6B7280", "📁"),
+]
+
+
+def add_default_categories(db: Session) -> List[models.Category]:
+    """Add the default categories that are missing (name match ignores case) and return
+    the ones added. Existing categories, including renamed or recolored ones, are untouched."""
+    existing = {name.lower() for (name,) in db.query(models.Category.name)}
+    added = []
+    for name, cat_type, color, icon in DEFAULT_CATEGORIES:
+        if name.lower() not in existing:
+            category = models.Category(name=name, category_type=cat_type, color=color, icon=icon)
+            db.add(category)
+            added.append(category)
+    db.commit()
+    return added
+
+
 def create_category(db: Session, category: schemas.CategoryCreate) -> models.Category:
     """Create a new category."""
     db_category = models.Category(**category.model_dump())

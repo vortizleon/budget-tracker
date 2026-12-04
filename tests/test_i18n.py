@@ -92,10 +92,8 @@ def test_placeholders_match_between_english_and_spanish():
 
 def test_default_categories_have_a_spanish_name():
     es = load_es()
-    src = (ROOT / "backend" / "init_db.py").read_text(encoding="utf8")
-    block = src[src.index("default_categories = ["):]
-    names = re.findall(r'^\s*\("([^"]+)",\s*"(?:expense|income)"', block, re.M)
-    assert names, "could not read the default category list"
+    from backend.crud import DEFAULT_CATEGORIES
+    names = [name for name, *_ in DEFAULT_CATEGORIES]
     missing = [n for n in names if f"category:{n}" not in es and n != "Seguros Tarjetas"]
     assert not missing, f"default categories without a Spanish name: {missing}"
 

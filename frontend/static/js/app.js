@@ -395,11 +395,26 @@ async function loadDashboard() {
     const signed = (v) => `${v < 0 ? '-' : ''}${formatCurrency(v, 'CRC')}`;
 
     // Spent this month
+    // No data at all reads as an invitation, not a "₡0.00".
+    const spentEl = document.getElementById('home-spent-crc');
+    const hasData = !!summary && summary.total_transactions > 0;
+    let spentNothing = false;
     if (summary) {
-        setText('home-spent-crc', formatCurrency(summary.this_month_spent_crc, 'CRC'));
-        const usd = parseFloat(summary.this_month_spent_usd);
-        setText('home-spent-usd', usd > 0 ? `+ ${formatCurrency(usd, 'USD')}` : '');
+        const crc = parseFloat(summary.this_month_spent_crc) || 0;
+        const usd = parseFloat(summary.this_month_spent_usd) || 0;
+        // Only an empty app gets text; with history, ₡0 this month is a real (good) number.
+        spentNothing = !hasData;
+        if (spentNothing) {
+            spentEl.textContent = _t('Nothing here yet');
+            setText('home-spent-usd', _t('Upload a statement or add a purchase to get started'));
+        } else {
+            spentEl.textContent = formatCurrency(crc, 'CRC');
+            setText('home-spent-usd', usd > 0 ? `+ ${formatCurrency(usd, 'USD')}`
+                : crc === 0 ? _t('No purchases so far this month') : '');
+        }
     }
+    spentEl.classList.toggle('pulse-empty', spentNothing);
+    document.getElementById('home-spent-usd').classList.toggle('money-value', !spentNothing);
 
     // Left to spend - same formula as the Budgets view.
     const leftEl = document.getElementById('home-left');
@@ -415,13 +430,20 @@ async function loadDashboard() {
             : _t('of {amount} income', { amount: formatCurrency(overview.income_base, 'CRC') }));
     } else {
         leftEl.textContent = '-';
-        setText('home-left-sub', _t('Log a paycheck in Budgets'));
+        // Opens the income form right here (same one Budgets uses).
+        document.getElementById('home-left-sub').innerHTML =
+            `<button type="button" class="link-btn pulse-link" onclick="showIncomeModal()">${escapeHtml(_t('Log a paycheck'))} →</button>`;
     }
     leftEl.classList.toggle('negative', left !== null && left < 0);
 
     // Month-end projection
     const projEl = document.getElementById('home-projected');
-    if (forecast) {
+    projEl.classList.toggle('pulse-empty', !!summary && !hasData);
+    if (summary && !hasData) {
+        // No history at all: a projection would just be ₡0.
+        projEl.textContent = _t('Not yet');
+        setText('home-projected-sub', _t('Appears once there are purchases'));
+    } else if (forecast) {
         projEl.textContent = formatCurrency(forecast.projected_spend, 'CRC');
         const daysLeft = forecast.days_in_month - forecast.days_elapsed;
         setText('home-projected-sub', _t('{n} days left in the month', { n: daysLeft }));
@@ -975,6 +997,10 @@ async function saveIncome(event) {
         showNotification(data.pending ? _t('Added to "to collect"') : _t('Income added'), 'success');
         if (currentView === 'transactions') {
             await loadIncomeList();
+            return;
+        }
+        if (currentView === 'dashboard') {
+            await loadDashboard();
             return;
         }
         // Jump to the month the income landed in so it's visible.
@@ -4273,6 +4299,23 @@ async function loadCategories() {
     }
 }
 
+// Adds the suggested categories that are missing (Supermarket, Restaurants, ...).
+async function addDefaultCategories(button) {
+    if (button) button.disabled = true;
+    try {
+        const { added } = await API.Categories.addDefaults();
+        showNotification(added.length
+            ? _tp(added.length, '{n} category added', '{n} categories added')
+            : _t('All the default categories are already here'), 'success');
+        await loadCategories();
+    } catch (error) {
+        console.error('Failed to add default categories:', error);
+        showNotification(_t('Failed to add the default categories'), 'error');
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+
 function renderCategoriesStatus(summary) {
     const el = document.getElementById('categories-status');
     const n = summary ? summary.uncategorized_count : 0;
@@ -4300,7 +4343,10 @@ function renderCategories(categories, rules) {
     categoryRulesCache = rules;
 
     if (categories.length === 0) {
-        container.innerHTML = `<p class="empty-state-text">${_t('No categories yet')}</p>`;
+        container.innerHTML = `<div class="empty-state-text">
+            <p>${_t('No categories yet')}</p>
+            <button type="button" class="btn btn-primary" onclick="addDefaultCategories(this)">${_t('Add the default categories')}</button>
+        </div>`;
         return;
     }
 

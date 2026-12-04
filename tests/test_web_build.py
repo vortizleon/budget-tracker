@@ -27,6 +27,10 @@ def test_page_is_relative_to_the_base_and_loads_the_bridge_first(site):
     assert html.count('href="/') == 1          # only <base>: sidebar links resolve against it
     assert html.index("static/js/webapp.js") < html.index("static/js/api.js")
     assert (site / "404.html").read_text(encoding="utf8") == html     # GitHub Pages: reload on /budgets
+    # Opening /categories etc. directly works on any static server (python -m http.server too).
+    from backend.api import SPA_VIEWS
+    for view in SPA_VIEWS:
+        assert (site / view / "index.html").read_text(encoding="utf8") == html
     assert (site / "static" / "js" / "app.js").exists() and (site / "web" / "worker.js").exists()
 
 

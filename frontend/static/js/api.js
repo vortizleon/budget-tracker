@@ -247,6 +247,10 @@ const CategoriesAPI = {
      * @param {object} categoryData - Category data
      * @returns {Promise<object>} Created category
      */
+    async addDefaults() {
+        return apiRequest('/api/categories/defaults', { method: 'POST' });
+    },
+
     async create(categoryData) {
         return apiRequest('/api/categories', {
             method: 'POST',
