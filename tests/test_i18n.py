@@ -58,7 +58,7 @@ def js_keys():
     """Literal first arguments of _t('...') / _tp(n, '...', '...') in the frontend JS."""
     unescape = lambda s: re.sub(r"\\(.)", r"\1", s)
     keys = set()
-    for name in ("app.js", "utils.js"):
+    for name in ("app.js", "utils.js", "webapp.js"):
         src = (STATIC / name).read_text(encoding="utf8")
         for m in re.finditer(r"""_t\(\s*(['"`])((?:\\.|(?!\1).)*)\1""", src):
             if "${" not in m.group(2):
