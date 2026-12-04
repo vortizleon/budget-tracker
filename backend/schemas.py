@@ -17,6 +17,7 @@ class CardBase(BaseModel):
     """Base card schema with common fields."""
     name: str
     last_four: Optional[str] = None
+    account_last4: Optional[str] = Field(None, pattern=r"^\d{4}$")
     card_type: Optional[str] = None  # "credit" or "debit"
     supports_crc: bool = True
     supports_usd: bool = True
@@ -38,6 +39,7 @@ class CardUpdate(BaseModel):
     """Schema for updating a card (all fields optional)."""
     name: Optional[str] = None
     last_four: Optional[str] = None
+    account_last4: Optional[str] = Field(None, pattern=r"^\d{4}$")
     card_type: Optional[str] = None
     supports_crc: Optional[bool] = None
     supports_usd: Optional[bool] = None
@@ -237,6 +239,10 @@ class CategorizationRuleBase(BaseModel):
     is_active: bool = True
 
 
+class RememberCategoryRequest(BaseModel):
+    category_id: int
+
+
 class CategorizationRuleCreate(CategorizationRuleBase):
     """Schema for creating a new categorization rule."""
     pass
@@ -401,6 +407,7 @@ class TransactionFilters(BaseModel):
     end_date: Optional[date] = None
     card_ids: Optional[List[int]] = None
     category_ids: Optional[List[int]] = None
+    uncategorized: bool = False  # also (or only) transactions with no category
     min_amount: Optional[Decimal] = None
     max_amount: Optional[Decimal] = None
     currency: Optional[str] = None  # "CRC", "USD", or None for both

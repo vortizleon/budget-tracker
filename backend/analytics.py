@@ -371,7 +371,8 @@ def get_dashboard_summary(db: Session) -> schemas.DashboardSummary:
     # Only spending needs a category - card payments and redemptions have none.
     uncategorized_count = db.query(func.count(models.Transaction.id)).filter(
         models.Transaction.transaction_type == 'purchase',
-        models.Transaction.category_id.is_(None)
+        models.Transaction.category_id.is_(None),
+        models.Transaction.excluded == False,  # noqa: E712 - someone else's charge needs no category
     ).scalar() or 0
 
     # This month spending (CRC) - bounded on both ends, since an

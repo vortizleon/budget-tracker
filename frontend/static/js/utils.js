@@ -214,6 +214,42 @@ function showNotification(message, type = 'info') {
 }
 
 /**
+ * A toast with buttons that stays until one is chosen (or `ms` pass).
+ * actions: [{ label, primary?, onClick }] - the toast closes after any of them.
+ */
+function showActionToast(message, actions, ms = 10000) {
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+    container.querySelectorAll('.toast-actionable').forEach(t => t.remove());   // one question at a time
+    const toast = document.createElement('div');
+    toast.className = 'toast toast-info toast-actionable';
+    toast.setAttribute('role', 'status');
+    const text = document.createElement('div');
+    text.className = 'toast-message';
+    text.textContent = message;
+    const row = document.createElement('div');
+    row.className = 'toast-actions';
+    let timer;
+    const close = () => {
+        clearTimeout(timer);
+        toast.classList.remove('toast-visible');
+        setTimeout(() => toast.remove(), 250);
+    };
+    actions.forEach(a => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `btn btn-sm ${a.primary ? 'btn-primary' : 'btn-secondary'}`;
+        b.textContent = a.label;
+        b.addEventListener('click', () => { close(); a.onClick && a.onClick(); });
+        row.appendChild(b);
+    });
+    toast.append(text, row);
+    container.appendChild(toast);
+    requestAnimationFrame(() => toast.classList.add('toast-visible'));
+    timer = setTimeout(close, ms);
+}
+
+/**
  * Get color contrast (light or dark) for text on colored background
  * @param {string} hexColor - Hex color code
  * @returns {string} 'light' or 'dark'

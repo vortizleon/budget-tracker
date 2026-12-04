@@ -481,7 +481,7 @@ def test_upload_debit_statement_imports_spending_once(client):
     main = next(a for a in body["debit_accounts"] if a["account_last4"] == "2233")
     # card payment + transfer to the person's own other account are not spending
     assert (main["added"], main["already_had"], main["skipped_payments"], main["credits"]) == (2, 1, 2, 1)
-    assert main["card_name"] == "BAC VISA ••2233"
+    assert main["card_name"] == "BAC VISA - cuenta ••2233"
 
     from backend import models
     from backend.database import SessionLocal
@@ -498,9 +498,84 @@ def test_upload_debit_statement_imports_spending_once(client):
     assert client.get("/api/statements").json() == []      # never shows up as card debt
 
 
+def test_debit_statement_goes_to_the_card_linked_to_the_account(client):
+    # The card's own number (4321) is not the account's (IBAN ...2233): the link joins them.
+    r = client.post("/api/cards", json={"name": "VISA Debito", "last_four": "4321", "card_type": "debit",
+                                        "account_last4": "2233"})
+    assert r.status_code in (200, 201), r.text
+    assert client.post("/api/cards", json={"name": "Bad", "account_last4": "22x3"}).status_code == 422
+    body = client.post("/api/statements/upload", files={"file": ("d.pdf", _debit_pdf(), "application/pdf")}).json()
+    main = next(a for a in body["debit_accounts"] if a["account_last4"] == "2233")
+    assert main["added"] == 3 and main["card_name"] == "VISA Debito"
+    assert [c["last_four"] for c in client.get("/api/cards").json()] == ["4321"]     # no extra card per account
+
+
 def test_debit_account_that_does_not_add_up_imports_nothing(client):
     from statement_fixtures import DEBIT_TEXT
     pdf = _debit_pdf(DEBIT_TEXT.replace("5   60,500.00", "5   60,600.00"))
     body = client.post("/api/statements/upload", files={"file": ("d.pdf", pdf, "application/pdf")}).json()
     main = next(a for a in body["debit_accounts"] if a["account_last4"] == "2233")
     assert main["status"] == "needs_review" and main["added"] == 0 and main["warnings"]
+
+
+def test_debit_dollar_purchase_with_iva_line_matches_the_gmail_dollar_charge(client):
+    from statement_fixtures import DEBIT_TEXT, _mv
+    text = DEBIT_TEXT.replace("  5   60,500.00", "  6   60,500.00").replace(
+        _mv("102400000", "OCT/24", "CAFE PRUEBA", "3,000.00"),
+        _mv("102400000", "OCT/24", "IVA -Disney Plus-Burbank", "400.00") + "\n"
+        + _mv("102400000", "OCT/24", "Disney Plus B", "2,600.00"))
+    # Gmail saw it in dollars the day before: 3,000 colones (with IVA) / 5.50 = 545 per dollar.
+    r = client.post("/api/transactions", json={"date": "2026-10-23", "amount": "5.50", "currency": "USD",
+                                               "commerce_name": "Disney Plus", "transaction_type": "purchase"})
+    assert r.status_code in (200, 201), r.text
+    body = client.post("/api/statements/upload", files={"file": ("d.pdf", _debit_pdf(text), "application/pdf")}).json()
+    main = next(a for a in body["debit_accounts"] if a["account_last4"] == "2233")
+    assert main["status"] == "ok", main["warnings"]
+    # SUPER TEST + SINPE are new; Disney (2 lines, one purchase) is the Gmail dollar charge.
+    assert (main["added"], main["already_had"]) == (2, 1)
+
+
+def test_snapshot_brief_follows_the_chosen_focus_order_and_language(client):
+    md = client.get("/api/export/snapshot?focus=invest,debt,nonsense&lang=es").text
+    assert "Answer in Spanish" in md
+    assert md.index("Step 1 - General check-up") < md.index("Focus: Start saving and investing") \
+        < md.index("Focus: Get out of credit card")
+    assert "nonsense" not in md
+    js = client.get("/api/export/snapshot?format=json").json()
+    brief = js["instructions_for_the_assistant"]
+    assert brief["focus_areas"] == [] and "didn't pick a focus" in brief["priority"]
+    assert [h["key"] for h in js["key_figures"]["health_check"]] == [
+        "savings_rate", "minimums_vs_income", "debt_cost_vs_income", "debt_in_months_of_income",
+        "credit_used", "interest_charged", "emergency_fund"]
+
+
+def test_snapshot_about_me_feeds_the_emergency_fund(client):
+    assert client.put("/api/budget-settings", json={"expected_monthly_income": "1000000"}).status_code == 200
+    js = client.get("/api/export/snapshot?format=json&savings_crc=250000&other_debts=Car%20loan&notes=" + "x" * 5000).json()
+    assert js["about_me"]["savings_available_crc"] == 250000.0
+    assert js["about_me"]["other_debts"] == "Car loan"
+    assert len(js["about_me"]["notes"]) == 2000
+    assert not any(m.startswith("Other debts") for m in js["missing_information"])
+    assert js["key_figures"]["average_monthly_income_crc"] == 1000000.0   # nothing logged: the expected income
+    bad = client.get("/api/export/snapshot?format=json&savings_crc=abc").json()
+    assert bad["about_me"]["savings_available_crc"] is None
+    fund = bad["key_figures"]["health_check"][-1]
+    assert fund["key"] == "emergency_fund" and fund["status"] == "unknown"
+
+
+def test_snapshot_keeps_recurring_merchants_private_unless_asked(client):
+    card = client.post("/api/cards", json={"name": "Visa", "last_four": "1111", "color": "#112233"}).json()
+    from datetime import date, timedelta
+    today = date.today()
+    for back in (5, 35, 65):
+        _tx(client, card["id"], date=(today - timedelta(days=back)).isoformat(), amount="5990",
+            commerce_name="GYM SECRETO", transaction_type="purchase")
+    plain = client.get("/api/export/snapshot?format=json").json()
+    assert "GYM SECRETO" not in json.dumps(plain)
+    assert plain["spending_habits_last_90_days"]["recurring_charges_count"] == 1
+    shared = client.get("/api/export/snapshot?format=json&include_transactions=true").json()
+    assert shared["spending_habits_last_90_days"]["recurring_charges"][0]["merchant"] == "GYM SECRETO"
+
+
+def test_advice_page_is_served(client):
+    assert client.get("/advice").status_code == 200
