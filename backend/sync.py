@@ -9,10 +9,10 @@ from sqlalchemy import func
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from backend.database import SessionLocal, init_db
-from backend.models import Transaction, Card, Category, EmailSource, CategorizationRule
+from backend.models import Transaction, Card, Category, EmailSource, CategorizationRule, PendingReversal
 from backend.gmail_client import GmailClient
 from backend.email_parser import EmailParser
-from backend import debt
+from backend import crud, debt
 
 
 class TransactionSyncer:
@@ -90,7 +90,7 @@ class TransactionSyncer:
     def find_or_create_category(self, commerce_name: str) -> int:
         """
         Find category for transaction: first by CategorizationRule match,
-        falling back to "Uncategorized".
+        else none (no category).
 
         Args:
             commerce_name: Commerce name from transaction
@@ -98,28 +98,12 @@ class TransactionSyncer:
         Returns:
             Category ID
         """
-        rule_category_id = self.match_categorization_rule(commerce_name)
-        if rule_category_id:
-            return rule_category_id
-
-        category = self.db.query(Category).filter(
-            Category.name == "Uncategorized"
-        ).first()
-
-        if not category:
-            category = Category(
-                name="Uncategorized",
-                category_type="expense"
-            )
-            self.db.add(category)
-            self.db.commit()
-            self.db.refresh(category)
-
-        return category.id
+        # No rule: no category (None) - the one "uncategorized" the app counts and asks about.
+        return self.match_categorization_rule(commerce_name)
 
     def find_category_by_name(self, name: str) -> int:
         """
-        Find a category by exact name, falling back to Uncategorized.
+        Find a category by exact name, falling back to the rules (or none).
 
         Args:
             name: Category name (e.g. "Rent/Mortgage")
@@ -146,7 +130,24 @@ class TransactionSyncer:
             Transaction.gmail_message_id == gmail_message_id
         ).first() is not None
 
-        return exists
+        # Deleted by hand (e.g. a card hold later charged for real): not re-added - the
+        # app asks whether to bring it back.
+        return exists or crud.note_resurfaced(self.db, gmail_message_id)
+
+    def apply_reversal(self, parsed_data: dict, card_id) -> bool:
+        """A reversal undoes a charge, but which one is the person's call: it is saved to
+        ask about (Transactions > To review), never applied here. Never adds a
+        transaction - returns False."""
+        key = parsed_data.get('gmail_message_id')
+        if key and not self.db.query(PendingReversal.id).filter(PendingReversal.source_key == key).first():
+            self.db.add(PendingReversal(
+                source_key=key, date=parsed_data['date'], amount=parsed_data['amount'],
+                currency=parsed_data['currency'], commerce_name=parsed_data.get('commerce_name'),
+                card_id=card_id,
+            ))
+            self.db.commit()
+            print(f"↺ Reversal to review: {parsed_data.get('commerce_name')} {parsed_data['amount']} {parsed_data['currency']}")
+        return False
 
     def save_transaction(self, parsed_data: dict) -> bool:
         """
@@ -166,6 +167,9 @@ class TransactionSyncer:
 
         # Find card
         card_id = self.find_card_by_last_four(parsed_data.get('card_last_four'))
+
+        if parsed_data.get('is_reversal'):
+            return self.apply_reversal(parsed_data, card_id)
 
         # A payment the user already logged by hand shouldn't be added again
         # when the bank's own email for it arrives.

@@ -14,6 +14,9 @@ class Card(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, nullable=False)  # e.g., "Visa Gold"
     last_four = Column(String(4))  # Last 4 digits
+    # Debit card: last 4 of the bank account (IBAN) it draws on - an account statement
+    # names the account, not the card, so this is how its movements find the card.
+    account_last4 = Column(String(4))
     card_type = Column(String)  # "credit" or "debit"
 
     # Multi-currency support
@@ -122,6 +125,8 @@ class Transaction(Base):
     # It stays on the card and in the transaction list, but is left out of
     # spending totals, budgets, forecasts and reports.
     excluded = Column(Boolean, nullable=False, default=False)
+    # The person said this charge is not a card hold: don't ask again.
+    hold_checked = Column(Boolean, nullable=False, default=False)
     notes = Column(Text)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
@@ -192,6 +197,35 @@ class EmailSource(Base):
         if self.subject_keywords:
             return [k.strip() for k in self.subject_keywords.split(',')]
         return []
+
+
+class DeletedSource(Base):
+    """A Gmail alert / statement line whose transaction the person deleted (a card hold
+    later charged for real, a duplicate): re-syncing or re-importing must not bring it back."""
+    __tablename__ = "deleted_sources"
+
+    id = Column(Integer, primary_key=True)
+    source_key = Column(String, unique=True, nullable=False, index=True)  # the transaction's gmail_message_id
+    deleted_at = Column(DateTime(timezone=True), server_default=func.now())
+    snapshot = Column(Text)              # JSON of the deleted transaction, to bring it back
+    resurfaced_at = Column(DateTime)     # a sync/import found its source again: ask the person
+    keep_deleted = Column(Boolean, nullable=False, default=False)   # answered "keep it deleted"
+
+
+class PendingReversal(Base):
+    """A bank email saying a charge was reversed. The app never undoes a charge on its own:
+    it asks which one (if any) this reversal cancels."""
+    __tablename__ = "pending_reversals"
+
+    id = Column(Integer, primary_key=True)
+    source_key = Column(String, unique=True, nullable=False, index=True)   # the email's id
+    date = Column(Date, nullable=False)
+    amount = Column(DECIMAL(12, 2), nullable=False)
+    currency = Column(String, nullable=False)
+    commerce_name = Column(String)
+    card_id = Column(Integer, ForeignKey("cards.id"), nullable=True)
+    resolved = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
 class CategorizationRule(Base):

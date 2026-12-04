@@ -5,6 +5,7 @@ from typing import List, Optional
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_DOWN
 import calendar
+import json
 
 from . import models, schemas
 
@@ -193,6 +194,40 @@ def create_categorization_rule(
     return db_rule
 
 
+# A rule for one exact merchant name wins over broader "starts with / contains" rules.
+MERCHANT_RULE_PRIORITY = 100
+
+
+def remember_merchant_category(db: Session, commerce_name: str, category_id: int) -> tuple:
+    """"Always this category for this merchant": an exact-name rule (updated if the
+    merchant already has one, so there is never two) for future transactions, applied
+    now to every purchase from the same merchant. Returns (rule, purchases changed)."""
+    name = commerce_name.strip()
+    key = name.upper()
+    rule = next((r for r in db.query(models.CategorizationRule).all()
+                 if commerce_pattern_to_match(r.commerce_pattern.strip())[0] == 'exact'
+                 and r.commerce_pattern.strip().upper() == key), None)
+    if rule is None:
+        rule = models.CategorizationRule(commerce_pattern=name, priority=MERCHANT_RULE_PRIORITY)
+        db.add(rule)
+    rule.category_id = category_id
+    rule.is_active = True
+    rule.priority = max(rule.priority or 0, MERCHANT_RULE_PRIORITY)
+
+    same = db.query(models.Transaction).filter(
+        models.Transaction.transaction_type == 'purchase',
+        func.upper(func.trim(models.Transaction.commerce_name)) == key,
+    ).all()
+    changed = 0
+    for t in same:
+        if t.category_id != category_id:
+            t.category_id = category_id
+            changed += 1
+    db.commit()
+    db.refresh(rule)
+    return rule, changed
+
+
 def delete_categorization_rule(db: Session, rule_id: int) -> bool:
     """Delete a categorization rule."""
     db_rule = db.query(models.CategorizationRule).filter(
@@ -303,8 +338,13 @@ def _apply_transaction_filters(query, filters: Optional[schemas.TransactionFilte
         query = query.filter(models.Transaction.date <= filters.end_date)
     if filters.card_ids:
         query = query.filter(models.Transaction.card_id.in_(filters.card_ids))
-    if filters.category_ids:
-        query = query.filter(models.Transaction.category_id.in_(filters.category_ids))
+    if filters.category_ids or filters.uncategorized:
+        conditions = []
+        if filters.category_ids:
+            conditions.append(models.Transaction.category_id.in_(filters.category_ids))
+        if filters.uncategorized:
+            conditions.append(models.Transaction.category_id.is_(None))
+        query = query.filter(or_(*conditions))
     if filters.min_amount:
         query = query.filter(models.Transaction.amount >= filters.min_amount)
     if filters.max_amount:
@@ -453,15 +493,129 @@ def update_transaction(
     return db_transaction
 
 
-def delete_transaction(db: Session, transaction_id: int) -> bool:
+def delete_transaction(db: Session, transaction_id: int, keep_deleted: bool = False) -> bool:
     """Delete a transaction."""
     db_transaction = get_transaction(db, transaction_id)
     if not db_transaction:
         return False
 
+    key = db_transaction.gmail_message_id
+    if key and not is_deleted_source(db, key):
+        # So a re-sync doesn't silently bring it back - it asks, and can restore it from this.
+        db.add(models.DeletedSource(source_key=key, snapshot=_snapshot(db_transaction),
+                                    keep_deleted=keep_deleted))
     db.delete(db_transaction)
     db.commit()
     return True
+
+
+_SNAPSHOT_FIELDS = ("date", "amount", "currency", "commerce_name", "description", "transaction_type",
+                    "card_id", "category_id", "account_id", "excluded")
+
+
+def _snapshot(t: models.Transaction) -> str:
+    return json.dumps({f: (str(getattr(t, f)) if f in ("date", "amount") and getattr(t, f) is not None
+                           else getattr(t, f)) for f in _SNAPSHOT_FIELDS if hasattr(t, f)})
+
+
+HOLD_LATER_DAYS = 10        # the real charge(s) come within this many days
+HOLD_HABIT_DAYS = 60        # a merchant bought from in this window isn't a one-off order
+HOLD_RATIO = (0.70, 1.10)   # real charges add up to about the hold (shipping split, taxes, discount)
+# Money moved, not a merchant charge: never a hold.
+HOLD_NOT_MERCHANT = ("RETIRO", "TRANSFERENCIA", "SINPE", "TEF ")
+
+
+def suspected_holds(db: Session, today=None, lookback_days: int = 45) -> List[dict]:
+    """Purchases that look like a card hold later charged for real: from a merchant not
+    bought from in the 60 days before, then charged again on the same card and currency
+    within 10 days, the later charges adding up to 70-110% of it (e.g. a $400.00 order
+    hold, then $90.00 + $290.00 when it ships). Skips ones the person said are real."""
+    today = today or date.today()
+    T = models.Transaction
+    rows = (db.query(T).filter(T.transaction_type == "purchase",
+                               T.date >= today - timedelta(days=lookback_days + HOLD_HABIT_DAYS))
+            .order_by(T.date, T.id).all())
+    by_merchant = {}
+    for t in rows:
+        by_merchant.setdefault(((t.commerce_name or "").strip().upper(), t.card_id, t.currency), []).append(t)
+    found = []
+    for (name, _card, _cur), txns in by_merchant.items():
+        if not name or _card is None or name.startswith(HOLD_NOT_MERCHANT):
+            continue                                       # holds are a card thing, at a merchant
+        for i, hold in enumerate(txns):
+            if hold.hold_checked or hold.date < today - timedelta(days=lookback_days):
+                continue
+            if any(o.date < hold.date and (hold.date - o.date).days <= HOLD_HABIT_DAYS for o in txns[:i]):
+                continue                                   # a habit (Uber, the supermarket), not an order
+            later = [o for o in txns[i + 1:] if 0 < (o.date - hold.date).days <= HOLD_LATER_DAYS]
+            if not later:
+                continue
+            total = sum((o.amount for o in later), Decimal(0))
+            ratio = float(total / hold.amount) if hold.amount else 0
+            if HOLD_RATIO[0] <= ratio <= HOLD_RATIO[1]:
+                found.append({"hold": hold, "charges": later, "charges_total": total})
+    found.sort(key=lambda f: f["hold"].date, reverse=True)
+    return found
+
+
+def reversal_candidate(db: Session, rev: models.PendingReversal) -> Optional[models.Transaction]:
+    """The purchase a reversal most likely cancels (same card, currency and amount, up to a
+    week before) - only offered to the person, never removed on its own."""
+    T = models.Transaction
+    return db.query(T).filter(
+        T.card_id == rev.card_id,
+        T.transaction_type == "purchase",
+        T.currency == rev.currency,
+        T.amount.between(float(rev.amount) - 0.005, float(rev.amount) + 0.005),
+        T.date.between(rev.date - timedelta(days=7), rev.date),
+    ).order_by(T.date.desc(), T.id.desc()).first()
+
+
+def note_resurfaced(db: Session, key: Optional[str]) -> bool:
+    """A sync / import met the source of a transaction deleted by hand. Returns True if
+    it is one (so the caller skips it); unless the person already said "keep it deleted",
+    it is flagged so the app asks whether to bring it back."""
+    row = db.query(models.DeletedSource).filter(models.DeletedSource.source_key == key).first() if key else None
+    if row is None:
+        return False
+    if not row.keep_deleted and row.resurfaced_at is None:
+        row.resurfaced_at = datetime.now()
+        db.commit()
+    return True
+
+
+def resurfaced_deleted(db: Session) -> List[models.DeletedSource]:
+    return (db.query(models.DeletedSource)
+            .filter(models.DeletedSource.resurfaced_at.isnot(None),
+                    models.DeletedSource.keep_deleted == False)  # noqa: E712
+            .order_by(models.DeletedSource.resurfaced_at.desc()).all())
+
+
+def restore_deleted(db: Session, row: models.DeletedSource) -> Optional[models.Transaction]:
+    """Bring a deleted transaction back from its snapshot, under its original source key."""
+    data = json.loads(row.snapshot or "{}")
+    if not data.get("amount") or not data.get("date"):
+        return None
+    data["date"] = date.fromisoformat(data["date"])
+    data["amount"] = Decimal(data["amount"])
+    txn = models.Transaction(**{k: v for k, v in data.items() if hasattr(models.Transaction, k)},
+                             gmail_message_id=row.source_key)
+    db.delete(row)
+    db.add(txn)
+    db.commit()
+    db.refresh(txn)
+    return txn
+
+
+def is_deleted_source(db: Session, key: Optional[str]) -> bool:
+    """Was the transaction from this Gmail message / statement line deleted by hand?"""
+    return bool(key) and db.query(models.DeletedSource.id).filter(
+        models.DeletedSource.source_key == key).first() is not None
+
+
+def deleted_source_keys(db: Session, prefix: str) -> set:
+    return {k for (k,) in db.query(models.DeletedSource.source_key)
+            .filter(models.DeletedSource.source_key.startswith(prefix, autoescape=True))}
 
 
 def bulk_categorize(db: Session, transaction_ids: List[int], category_id: int) -> int:

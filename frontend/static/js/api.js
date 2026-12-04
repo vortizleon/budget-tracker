@@ -326,6 +326,37 @@ const CategorizationRulesAPI = {
 
 const TransactionsAPI = {
     /**
+     * "Always for this merchant": a rule for the transaction's merchant, applied to
+     * every earlier purchase from it too.
+     * @returns {Promise<object>} {rule, updated, merchant}
+     */
+    async getReview() {
+        return apiRequest('/api/transactions/review');
+    },
+    async notAHold(id) {
+        return apiRequest(`/api/transactions/${id}/not-a-hold`, { method: 'POST' });
+    },
+    async restoreDeleted(id) {
+        return apiRequest(`/api/deleted-transactions/${id}/restore`, { method: 'POST' });
+    },
+    async applyReversal(id, transactionId) {
+        return apiRequest(`/api/reversals/${id}/apply`, { method: 'POST', body: JSON.stringify({ transaction_id: transactionId }) });
+    },
+    async dismissReversal(id) {
+        return apiRequest(`/api/reversals/${id}/dismiss`, { method: 'POST' });
+    },
+    async keepDeleted(id) {
+        return apiRequest(`/api/deleted-transactions/${id}/keep-deleted`, { method: 'POST' });
+    },
+
+    async rememberCategory(id, categoryId) {
+        return apiRequest(`/api/transactions/${id}/remember-category`, {
+            method: 'POST',
+            body: JSON.stringify({ category_id: categoryId }),
+        });
+    },
+
+    /**
      * Get transactions with optional filters
      * @param {object} filters - Filter parameters
      * @returns {Promise<Array>} List of transactions

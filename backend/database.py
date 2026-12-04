@@ -63,7 +63,23 @@ def _add_missing_columns():
         with engine.begin() as conn:
             conn.execute(text("ALTER TABLE statements ADD COLUMN paid_on DATE"))
 
+    if "deleted_sources" in inspect(engine).get_table_names():
+        deleted_columns = {c["name"] for c in inspect(engine).get_columns("deleted_sources")}
+        for name, ddl in [("snapshot", "TEXT"), ("resurfaced_at", "DATETIME"),
+                          ("keep_deleted", "BOOLEAN NOT NULL DEFAULT 0")]:
+            if name not in deleted_columns:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE deleted_sources ADD COLUMN {name} {ddl}"))
+
+    card_columns = {c["name"] for c in inspect(engine).get_columns("cards")}
+    if "account_last4" not in card_columns:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE cards ADD COLUMN account_last4 VARCHAR(4)"))
+
     transaction_columns = {c["name"] for c in inspect(engine).get_columns("transactions")}
+    if "hold_checked" not in transaction_columns:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE transactions ADD COLUMN hold_checked BOOLEAN NOT NULL DEFAULT 0"))
     if "excluded" not in transaction_columns:
         with engine.begin() as conn:
             conn.execute(text("ALTER TABLE transactions ADD COLUMN excluded BOOLEAN NOT NULL DEFAULT 0"))
@@ -96,6 +112,19 @@ def _add_missing_columns():
                 "SELECT id FROM categories WHERE lower(name) IN "
                 "('rent', 'rent/mortgage', 'home/utilities', 'utilities'))"
             ))
+
+    # "No category" is one thing: no category. Older syncs put purchases in a real
+    # "Uncategorized" category instead, which showed as a second "Uncategorized" option and
+    # escaped the "N need a category" count. Move them out; drop it if nothing else uses it.
+    with engine.begin() as conn:
+        fallback = conn.execute(text("SELECT id FROM categories WHERE name = 'Uncategorized'")).scalar()
+        if fallback is not None:
+            conn.execute(text("UPDATE transactions SET category_id = NULL WHERE category_id = :c"), {"c": fallback})
+            used = sum(conn.execute(text(f"SELECT COUNT(*) FROM {table} WHERE {col} = :c"), {"c": fallback}).scalar()
+                       for table, col in [("categorization_rules", "category_id"), ("budgets", "category_id"),
+                                          ("subscriptions", "category_id"), ("cards", "default_category_id")])
+            if not used:
+                conn.execute(text("DELETE FROM categories WHERE id = :c"), {"c": fallback})
 
     # Card payments and point redemptions aren't spending, so they carry no
     # category (older syncs gave them "Uncategorized" or a rule's category).

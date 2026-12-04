@@ -15,7 +15,6 @@ def create_default_categories(db):
     of a wall of gray folder icons."""
     default_categories = [
         # (name, type, color, icon)
-        ("Uncategorized", "expense", "#6B7280", "📁"),
         ("Supermarket", "expense", "#56B35C", "🍅"),
         ("Restaurants", "expense", "#E356E6", "🍛"),
         ("Takeout", "expense", "#8F0015", "🍟"),
