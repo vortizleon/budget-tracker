@@ -808,3 +808,45 @@
 @media (max-width: 640px) {
     .tx-period-pop { position: fixed; left: 12px; right: 12px; top: auto; bottom: 12px; width: auto; }
 }
+
+/* Advice view: focus choices (numbered in order picked), context form */
+.advice-focus {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: var(--spacing-sm, 8px);
+}
+.advice-option {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    text-align: left;
+    padding: 12px 14px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--border-radius-sm);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    cursor: pointer;
+    font: inherit;
+    transition: var(--transition);
+}
+.advice-option:hover { border-color: var(--primary); }
+.advice-option.selected { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.advice-rank {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    border: 2px solid var(--border-color);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 700;
+}
+.advice-option.selected .advice-rank { background: var(--primary); border-color: var(--primary); color: #fff; }
+.advice-option-text { display: flex; flex-direction: column; gap: 2px; }
+.advice-option-title { font-weight: 600; }
+.advice-option-desc { font-size: 12.5px; color: var(--text-secondary); line-height: 1.4; }
+
+.advice-about { display: grid; gap: var(--spacing-sm, 8px); max-width: 640px; }
+.advice-about textarea { resize: vertical; font: inherit; }

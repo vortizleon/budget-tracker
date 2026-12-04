@@ -80,6 +80,10 @@
                     <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
                     <span class="nav-text">Forecast</span>
                 </a>
+                <a href="/advice" data-view="advice" class="nav-link">
+                    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/></svg>
+                    <span class="nav-text">Advice</span>
+                </a>
                 <div class="nav-group-label">Setup</div>
                 <a href="/categories" data-view="categories" class="nav-link">
                     <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
@@ -185,6 +189,11 @@
                             <span class="home-tile-icon"><svg viewBox="0 0 24 24"><path d="M12 2v20"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span>
                             <span class="home-tile-title">Pay off my cards</span>
                             <span class="home-tile-desc">Payoff plans, interest cost and statement balances.</span>
+                        </a>
+                        <a href="/advice" class="home-tile" data-go="advice">
+                            <span class="home-tile-icon"><svg viewBox="0 0 24 24"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/></svg></span>
+                            <span class="home-tile-title">Get a plan with AI</span>
+                            <span class="home-tile-desc">A summary with instructions to paste into an AI assistant.</span>
                         </a>
                         <a href="/cards" class="home-tile" data-go="cards">
                             <span class="home-tile-icon"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg></span>
@@ -406,11 +415,51 @@
                     </div>
                 </section>
 
+            </div>
+
+            <!-- View: Advice (financial check-up + export for an AI assistant) -->
+            <div id="view-advice" class="view">
+                <div class="view-header">
+                    <div>
+                        <h2>Financial advice with AI</h2>
+                        <p class="view-subtitle">Choose what to work on, copy the summary and paste it into an AI assistant (Claude, ChatGPT, Gemini...). It includes instructions so the assistant works like a financial planner.</p>
+                    </div>
+                </div>
+
                 <section class="dsec">
-                    <header class="dsec-head"><h3>Export for financial advice</h3></header>
+                    <header class="dsec-head"><h3>1. What to focus on</h3></header>
                     <div class="dpanel">
-                        <p class="field-hint dlead">Download everything in one file - income, what each card owes and costs, the statement history, Tasa Cero plans, budgets and spending - to share with an advisor or an AI assistant. It has no account numbers, card numbers or names, and no individual purchases unless you tick the box. It still shows your balances and income, so only share it with someone you trust.</p>
-                        <label class="export-option"><input type="checkbox" id="export-transactions"> <span>Include my transactions from the last 90 days (merchant names and amounts)</span></label>
+                        <p class="field-hint dlead">Pick one or more, in order of priority: the first one picked goes first in the plan. A general check-up always comes before them. With none picked, the assistant proposes the order.</p>
+                        <div id="advice-focus" class="advice-focus"></div>
+                    </div>
+                </section>
+
+                <section class="dsec">
+                    <header class="dsec-head"><h3>2. What the app doesn't know (optional)</h3></header>
+                    <div class="dpanel">
+                        <p class="field-hint dlead">More context means better advice. It stays on this computer and only goes into the summary.</p>
+                        <div class="advice-about">
+                            <div class="form-group">
+                                <label for="advice-savings">Savings available now (₡)</label>
+                                <input type="number" id="advice-savings" class="input" min="0" step="1000" placeholder="0" oninput="saveAdviceOptions()">
+                            </div>
+                            <div class="form-group">
+                                <label for="advice-debts">Other debts (loans, mortgage, family, asociación)</label>
+                                <textarea id="advice-debts" class="input" rows="2" maxlength="2000" placeholder="e.g. Car loan, ₡180,000 a month until 2028" oninput="saveAdviceOptions()"></textarea>
+                            </div>
+                            <div class="form-group">
+                                <label for="advice-notes">Anything else (work, family, goals)</label>
+                                <textarea id="advice-notes" class="input" rows="3" maxlength="2000" placeholder="e.g. Salaried, two children, saving for a house in 3 years" oninput="saveAdviceOptions()"></textarea>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="dsec">
+                    <header class="dsec-head"><h3>3. Copy it into the assistant</h3></header>
+                    <div class="dpanel">
+                        <p class="field-hint dlead">The summary has income, what each card owes and costs, statements, Tasa Cero plans, budgets, the forecast and spending habits. It has no account numbers, card numbers or names, and no merchant names unless the box is ticked. It still shows balances and income, so only share it with someone (or a service) you trust.</p>
+                        <label class="export-option"><input type="checkbox" id="export-transactions" onchange="saveAdviceOptions()"> <span>Include merchant names: transactions from the last 90 days, recurring charges and frequent places</span></label>
                         <div class="export-buttons">
                             <button class="btn btn-primary" onclick="copySnapshot()">Copy to clipboard</button>
                             <button class="btn btn-secondary" onclick="downloadSnapshot('md')">Download (text)</button>
@@ -465,6 +514,7 @@
                 <p class="tx-tab-hint" data-tx-only="income">Paychecks, bonuses and other money received. They set each month's budget.</p>
                 <p class="tx-tab-hint" data-tx-only="recurring">What you pay every month - subscriptions, phone, rent, insurance. Track them here; below are the ones that repeat in your transactions.</p>
                 <p class="tx-tab-hint" data-tx-only="all">Every card movement: purchases, card payments and redemptions. Income is in its own tab.</p>
+                <div id="tx-review" class="tx-review" data-tx-hide="payments income recurring" hidden></div>
 
                 <div class="tx-toolbar" data-tx-hide="income recurring">
                     <label class="tx-search">
@@ -1016,13 +1066,18 @@
                         <label>Last 4 Digits</label>
                         <input type="text" id="card-last-four" class="input" maxlength="4" pattern="[0-9]{4}">
                     </div>
+                    <div class="form-group" id="card-account-group">
+                        <label>Bank account it draws on (last 4 of the IBAN)</label>
+                        <input type="text" id="card-account-last4" class="input" maxlength="4" pattern="[0-9]{4}" inputmode="numeric">
+                        <p class="field-hint">Account statements name the account, not the card - this links them.</p>
+                    </div>
                     <div class="form-group">
                         <label>Bank</label>
                         <input type="text" id="card-bank" class="input">
                     </div>
                     <div class="form-group">
                         <label>Card Type</label>
-                        <select id="card-type" class="input">
+                        <select id="card-type" class="input" onchange="syncCardAccountField()">
                             <option value="credit">Credit</option>
                             <option value="debit">Debit</option>
                         </select>

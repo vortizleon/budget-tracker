@@ -1469,6 +1469,41 @@ details.maintenance-action .date-range-row .input {
     border-left-color: var(--primary);
 }
 
+/* Transactions > To review: holds and deleted ones a sync found again */
+.tx-review {
+    margin-bottom: var(--spacing-md);
+    padding: var(--spacing-md) var(--spacing-lg);
+    background-color: var(--bg-primary);
+    border-radius: var(--border-radius);
+    box-shadow: var(--shadow-sm);
+    border-left: 3px solid var(--warning);
+}
+.tx-review-title {
+    font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--text-tertiary); margin-bottom: 4px;
+}
+.tx-review-item {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-md);
+    padding: 10px 0; border-top: 1px solid var(--border-color); font-size: 14px;
+}
+.tx-review-item:first-of-type { border-top: none; }
+.tx-review-sub { margin-top: 2px; font-size: 12px; color: var(--text-secondary); }
+.tx-review-actions { display: flex; gap: 6px; flex-shrink: 0; }
+@media (max-width: 760px) { .tx-review-item { flex-direction: column; align-items: stretch; } }
+
+/* A toast that asks something: its buttons must be clickable. */
+.toast-actionable {
+    pointer-events: auto;
+    max-width: 400px;
+}
+.toast-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+}
+.toast-actions .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* Gmail login expired banner */
 .gmail-banner {
     display: flex;
@@ -2230,8 +2265,24 @@ details.maintenance-action .date-range-row .input {
 /* ============================================================================
    Transactions > Recurring
    ============================================================================ */
-.tx-layout-recurring { display: flex; flex-direction: column; gap: var(--spacing-lg); }
-.rec-section { display: flex; flex-direction: column; }
+/* Each section is its own card: the table container's card (no padding) is turned off. */
+.transactions-table.tx-layout-recurring {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-lg);
+    background: transparent;
+    box-shadow: none;
+    overflow: visible;
+}
+.rec-section {
+    display: flex;
+    flex-direction: column;
+    padding: var(--spacing-md) var(--spacing-lg) 4px;
+    background-color: var(--bg-primary);
+    border-radius: var(--border-radius);
+    box-shadow: var(--shadow-sm);
+}
+.rec-section > .empty-state-text { padding: var(--spacing-md) 0; }
 .rec-title {
     font-size: 12px;
     font-weight: 600;

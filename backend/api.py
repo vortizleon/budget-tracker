@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import date, datetime, timedelta
@@ -86,7 +87,7 @@ templates = Jinja2Templates(directory=str(BASE_DIR / "frontend" / "templates"))
 # Each sidebar view has its own URL (/budgets, /analytics, ...) so reloading
 # or sharing a link keeps you on that view - they all serve the same page and
 # app.js picks the view from the path. Keep in sync with VIEWS in app.js.
-SPA_VIEWS = ["budgets", "transactions", "analytics", "forecast", "categories", "cards", "debt", "installments", "settings"]
+SPA_VIEWS = ["budgets", "transactions", "analytics", "forecast", "advice", "categories", "cards", "debt", "installments", "settings"]
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -412,7 +413,7 @@ def get_transactions(
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
     card_ids: Optional[str] = None,  # Comma-separated IDs
-    category_ids: Optional[str] = None,  # Comma-separated IDs
+    category_ids: Optional[str] = None,  # Comma-separated IDs; "none" = no category
     min_amount: Optional[float] = None,
     max_amount: Optional[float] = None,
     currency: Optional[str] = None,
@@ -426,7 +427,12 @@ def get_transactions(
     """Get filtered list of transactions."""
     # Parse comma-separated IDs
     card_id_list = [int(id) for id in card_ids.split(",")] if card_ids else None
-    category_id_list = [int(id) for id in category_ids.split(",")] if category_ids else None
+    category_tokens = [c.strip() for c in category_ids.split(",") if c.strip()] if category_ids else []
+    uncategorized = "none" in category_tokens
+    try:
+        category_id_list = [int(c) for c in category_tokens if c != "none"] or None
+    except ValueError:
+        raise HTTPException(status_code=422, detail="category_ids: numbers or 'none'")
 
     # Create filters object
     filters = schemas.TransactionFilters(
@@ -434,6 +440,7 @@ def get_transactions(
         end_date=end_date,
         card_ids=card_id_list,
         category_ids=category_id_list,
+        uncategorized=uncategorized,
         min_amount=min_amount,
         max_amount=max_amount,
         currency=currency,
@@ -466,6 +473,68 @@ def get_transactions(
         "limit": limit,
         "totals_by_currency": totals_by_currency
     }
+
+
+def _review_txn(t: models.Transaction) -> dict:
+    return {"id": t.id, "date": t.date.isoformat(), "amount": str(t.amount), "currency": t.currency,
+            "commerce_name": t.commerce_name, "card_name": t.card.name if t.card else None}
+
+
+@app.get("/api/transactions/review")
+def get_transactions_to_review(db: Session = Depends(get_db)):
+    """Things to ask the person about: charges that look like a card hold later charged
+    for real, and deleted transactions a sync / import found again."""
+    holds = [{"hold": _review_txn(f["hold"]), "charges": [_review_txn(c) for c in f["charges"]],
+              "charges_total": str(f["charges_total"])} for f in crud.suspected_holds(db)]
+    resurfaced = []
+    for row in crud.resurfaced_deleted(db):
+        try:
+            snap = json.loads(row.snapshot or "{}")
+        except ValueError:
+            snap = {}
+        card = crud.get_card(db, snap["card_id"]) if snap.get("card_id") else None
+        resurfaced.append({"id": row.id, "date": snap.get("date"), "amount": snap.get("amount"),
+                           "currency": snap.get("currency"), "commerce_name": snap.get("commerce_name"),
+                           "card_name": card.name if card else None, "can_restore": bool(snap.get("amount"))})
+    reversals = []
+    for rev in (db.query(models.PendingReversal).filter(models.PendingReversal.resolved == False)  # noqa: E712
+                .order_by(models.PendingReversal.date.desc()).all()):
+        cand = crud.reversal_candidate(db, rev)
+        card = crud.get_card(db, rev.card_id) if rev.card_id else None
+        reversals.append({"id": rev.id, "date": rev.date.isoformat(), "amount": str(rev.amount),
+                          "currency": rev.currency, "commerce_name": rev.commerce_name,
+                          "card_name": card.name if card else None,
+                          "candidate": _review_txn(cand) if cand else None})
+    return {"suspected_holds": holds, "resurfaced": resurfaced, "reversals": reversals}
+
+
+@app.post("/api/reversals/{reversal_id}/apply")
+def apply_reversal(reversal_id: int, body: dict, db: Session = Depends(get_db)):
+    """The person confirmed which charge the bank reversed: remove it (and don't ask
+    about it again when a sync finds it)."""
+    rev = db.get(models.PendingReversal, reversal_id)
+    if not rev:
+        raise HTTPException(status_code=404, detail="Not found")
+    try:
+        txn_id = int(body.get("transaction_id"))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="transaction_id required")
+    if not crud.delete_transaction(db, txn_id, keep_deleted=True):
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    rev.resolved = True
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/reversals/{reversal_id}/dismiss")
+def dismiss_reversal(reversal_id: int, db: Session = Depends(get_db)):
+    """Nothing to undo (e.g. a card check whose charge never reached the app)."""
+    rev = db.get(models.PendingReversal, reversal_id)
+    if not rev:
+        raise HTTPException(status_code=404, detail="Not found")
+    rev.resolved = True
+    db.commit()
+    return {"ok": True}
 
 
 @app.get("/api/transactions/{transaction_id}", response_model=schemas.TransactionResponse)
@@ -515,6 +584,59 @@ def delete_transaction(transaction_id: int, db: Session = Depends(get_db)):
     success = crud.delete_transaction(db, transaction_id)
     if not success:
         raise HTTPException(status_code=404, detail="Transaction not found")
+
+
+@app.post("/api/transactions/{transaction_id}/not-a-hold")
+def mark_not_a_hold(transaction_id: int, db: Session = Depends(get_db)):
+    """The person says this charge is real, not a hold: stop asking."""
+    txn = crud.get_transaction(db, transaction_id)
+    if not txn:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    txn.hold_checked = True
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/deleted-transactions/{deleted_id}/restore")
+def restore_deleted_transaction(deleted_id: int, db: Session = Depends(get_db)):
+    """Bring back a deleted transaction that a sync found again."""
+    row = db.get(models.DeletedSource, deleted_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Not found")
+    txn = crud.restore_deleted(db, row)
+    if txn is None:
+        raise HTTPException(status_code=409, detail="Its details weren't kept - sync again after keeping it deleted")
+    return {"id": txn.id}
+
+
+@app.post("/api/deleted-transactions/{deleted_id}/keep-deleted")
+def keep_transaction_deleted(deleted_id: int, db: Session = Depends(get_db)):
+    """Keep it deleted and stop asking."""
+    row = db.get(models.DeletedSource, deleted_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Not found")
+    row.keep_deleted = True
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/transactions/{transaction_id}/remember-category")
+def remember_transaction_category(
+    transaction_id: int,
+    body: schemas.RememberCategoryRequest,
+    db: Session = Depends(get_db)
+):
+    """"Always for this merchant": rule for the transaction's merchant + applied to
+    this and every earlier purchase from it."""
+    txn = crud.get_transaction(db, transaction_id)
+    if not txn:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    if txn.transaction_type != "purchase" or not (txn.commerce_name or "").strip():
+        raise HTTPException(status_code=400, detail="Only a purchase with a merchant name can set a rule")
+    if not crud.get_category(db, body.category_id):
+        raise HTTPException(status_code=404, detail="Category not found")
+    rule, changed = crud.remember_merchant_category(db, txn.commerce_name, body.category_id)
+    return {"rule": _rule_to_response(rule), "updated": changed, "merchant": txn.commerce_name.strip()}
 
 
 @app.patch("/api/transactions/bulk-categorize")
@@ -662,12 +784,18 @@ def delete_card_payment(payment_id: int, db: Session = Depends(get_db)):
 
 
 @app.get("/api/export/snapshot")
-def export_snapshot(format: str = "md", include_transactions: bool = False, db: Session = Depends(get_db)):
-    """Download a snapshot of debt, income, budgets and spending (for financial advice).
-    No account numbers or names; individual transactions only if asked for."""
+def export_snapshot(format: str = "md", include_transactions: bool = False, focus: str = "", lang: str = "en",
+                    savings_crc: Optional[str] = None, other_debts: Optional[str] = None, notes: Optional[str] = None,
+                    db: Session = Depends(get_db)):
+    """Download a snapshot of debt, income, budgets and spending, with instructions for an AI
+    assistant (for financial advice). `focus` = comma-separated areas in order of priority
+    (debt, spending, emergency, invest, goal). No account numbers or names; individual
+    transactions and merchant names only if asked for."""
     if format not in ("md", "json"):
         raise HTTPException(status_code=400, detail="format must be md or json")
-    snapshot = export.build_snapshot(db, include_transactions=include_transactions)
+    snapshot = export.build_snapshot(
+        db, include_transactions=include_transactions, focus=focus.split(","), language=lang,
+        about={"savings_available_crc": savings_crc, "other_debts": other_debts, "notes": notes})
     # The markdown is saved as .txt: macOS refuses to auto-open a downloaded .md file
     # ("Apple could not verify ... is free of malware"), while .txt opens normally.
     if format == "md":
@@ -1007,9 +1135,7 @@ def recategorize_transactions(all: bool = False, db: Session = Depends(get_db)):
     # Only spending gets a category - card payments and redemptions stay out of it.
     query = db.query(models.Transaction).filter(models.Transaction.transaction_type == "purchase")
     if not recategorize_all:
-        uncategorized = db.query(models.Category).filter(models.Category.name == "Uncategorized").first()
-        if uncategorized:
-            query = query.filter(models.Transaction.category_id == uncategorized.id)
+        query = query.filter(models.Transaction.category_id.is_(None))
 
     rules = db.query(models.CategorizationRule).filter(
         models.CategorizationRule.is_active == True

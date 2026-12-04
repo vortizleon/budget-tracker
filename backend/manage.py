@@ -27,7 +27,7 @@ from pathlib import Path
 
 import zlib
 
-from sqlalchemy import func
+from sqlalchemy import func, or_
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
@@ -48,7 +48,7 @@ _select_profile()
 PROFILE = os.getenv("BUDGET_PROFILE", "").strip().lower()
 
 from backend.database import SessionLocal, init_db
-from backend.models import Transaction, Category
+from backend.models import Transaction, Category, DeletedSource, PendingReversal
 from backend.sync import TransactionSyncer
 from backend import analytics
 
@@ -189,9 +189,7 @@ def cmd_recategorize(args):
         # Only spending gets a category - card payments and redemptions stay out of it.
         query = db.query(Transaction).filter(Transaction.transaction_type == 'purchase')
         if not args.all:
-            uncategorized = db.query(Category).filter(Category.name == "Uncategorized").first()
-            if uncategorized:
-                query = query.filter(Transaction.category_id == uncategorized.id)
+            query = query.filter(Transaction.category_id.is_(None))
 
         transactions = query.all()
         updated = 0
@@ -267,15 +265,14 @@ def cmd_report(args):
         if not any_data:
             print("\nNo transactions found for this month.")
 
-        uncategorized = db.query(Category).filter(Category.name == "Uncategorized").first()
-        if uncategorized:
-            count = db.query(Transaction).filter(
-                Transaction.date >= start, Transaction.date <= end,
-                Transaction.category_id == uncategorized.id
-            ).count()
-            if count:
-                print(f"\n⚠ {count} transaction(s) this month still need a category.")
-                print("  Add a rule in the Categories tab, or run `finance-app recategorize`.")
+        count = db.query(Transaction).filter(
+            Transaction.date >= start, Transaction.date <= end,
+            Transaction.transaction_type == 'purchase',
+            Transaction.category_id.is_(None)
+        ).count()
+        if count:
+            print(f"\n⚠ {count} transaction(s) this month still need a category.")
+            print("  Add a rule in the Categories tab, or run `finance-app recategorize`.")
 
         print(f"\n{'='*60}\n")
     finally:
@@ -288,6 +285,9 @@ def cmd_delete_all(args):
     try:
         count = db.query(Transaction).count()
         if count == 0:
+            db.query(DeletedSource).delete()      # still a fresh start for the next sync
+            db.query(PendingReversal).delete()
+            db.commit()
             print("No transactions to delete.")
             return
         if not args.yes:
@@ -296,6 +296,9 @@ def cmd_delete_all(args):
                 print("Cancelled.")
                 return
         db.query(Transaction).delete()
+        # Starting over: forget the ones deleted one by one too, so the resync brings everything.
+        db.query(DeletedSource).delete()
+        db.query(PendingReversal).delete()
         db.commit()
         print(f"✓ Deleted {count} transactions.")
     finally:

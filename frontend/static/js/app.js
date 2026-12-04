@@ -133,7 +133,7 @@ async function reconnectFromBanner() {
 // so a reload stays put. Keep VIEWS in sync with SPA_VIEWS in api.py.
 // ============================================================================
 
-const VIEWS = ['dashboard', 'budgets', 'transactions', 'analytics', 'forecast', 'categories', 'cards', 'debt', 'installments', 'settings'];
+const VIEWS = ['dashboard', 'budgets', 'transactions', 'analytics', 'forecast', 'advice', 'categories', 'cards', 'debt', 'installments', 'settings'];
 
 function viewFromPath() {
     const name = window.location.pathname.replace(/^\/+|\/+$/g, '');
@@ -228,10 +228,16 @@ function setPrivacyMode(hidden) {
 /**
  * Load initial data needed across the app
  */
+// "No category" is the empty option of every dropdown; an old "Uncategorized" category
+// (from before) would show it twice.
+function withoutFallbackCategory(categories) {
+    return categories.filter(c => c.name !== 'Uncategorized');
+}
+
 async function loadInitialData() {
     try {
         [allCategories, allCards] = await Promise.all([
-            API.Categories.getAll(),
+            API.Categories.getAll().then(withoutFallbackCategory),
             API.Cards.getAll(),
         ]);
     } catch (error) {
@@ -313,6 +319,9 @@ async function showView(viewName, { push = true } = {}) {
             break;
         case 'forecast':
             await loadMonthForecast();
+            break;
+        case 'advice':
+            await loadAdvice();
             break;
         case 'categories':
             await loadCategories();
@@ -396,7 +405,7 @@ async function loadDashboard() {
     todo.hidden = !pending;
     if (pending) {
         todo.innerHTML = `<span>${escapeHtml(_t('{n} transactions need a category', { n: pending }))}</span>
-            <a href="/transactions" data-go="transactions">${escapeHtml(_t('Categorize'))} →</a>`;
+            <a href="/transactions" onclick="event.preventDefault(); showUncategorized()">${escapeHtml(_t('Categorize'))} →</a>`;
     }
 }
 
@@ -1379,17 +1388,99 @@ async function removeStatement(id) {
     }
 }
 
+// ============================================================================
+// Advice: a financial check-up and the snapshot export for an AI assistant
+// ============================================================================
+
+const ADVICE_STORAGE_KEY = 'adviceOptions';
+let adviceFocus = [];   // focus keys in the order they were picked = priority
+
+function adviceFocusOptions() {
+    return [
+        { key: 'debt', title: _t('Get out of debt'), desc: _t('Payoff order, interest, card insurance and Tasa Cero.') },
+        { key: 'spending', title: _t('Spend less and organize my month'), desc: _t('Fixed vs flexible costs, leaks, budgets and yearly costs like the marchamo.') },
+        { key: 'emergency', title: _t('Build an emergency fund'), desc: _t('How much, where to keep it and by when.') },
+        { key: 'invest', title: _t('Save and invest'), desc: _t('Pensions (ROP, FCL, voluntary), CDPs, funds and bonds, once the basics are covered.') },
+        { key: 'goal', title: _t('Save for a big goal'), desc: _t('A home, a car, studies or a trip: how much per month and by when.') },
+    ];
+}
+
+function loadAdviceOptions() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(ADVICE_STORAGE_KEY) || '{}');
+        const known = adviceFocusOptions().map(o => o.key);
+        adviceFocus = (saved.focus || []).filter(k => known.includes(k));
+        document.getElementById('advice-savings').value = saved.savings || '';
+        document.getElementById('advice-debts').value = saved.debts || '';
+        document.getElementById('advice-notes').value = saved.notes || '';
+        document.getElementById('export-transactions').checked = !!saved.merchants;
+    } catch (error) {
+        console.error('Could not read saved advice options:', error);
+    }
+}
+
+function saveAdviceOptions() {
+    localStorage.setItem(ADVICE_STORAGE_KEY, JSON.stringify({
+        focus: adviceFocus,
+        savings: document.getElementById('advice-savings').value,
+        debts: document.getElementById('advice-debts').value,
+        notes: document.getElementById('advice-notes').value,
+        merchants: document.getElementById('export-transactions').checked,
+    }));
+}
+
+function renderAdviceFocus() {
+    document.getElementById('advice-focus').innerHTML = adviceFocusOptions().map(o => {
+        const rank = adviceFocus.indexOf(o.key) + 1;
+        return `<button type="button" class="advice-option${rank ? ' selected' : ''}" aria-pressed="${rank ? 'true' : 'false'}"
+                        onclick="toggleAdviceFocus('${o.key}')">
+                    <span class="advice-rank" aria-hidden="true">${rank || ''}</span>
+                    <span class="advice-option-text">
+                        <span class="advice-option-title">${escapeHtml(o.title)}</span>
+                        <span class="advice-option-desc">${escapeHtml(o.desc)}</span>
+                    </span>
+                </button>`;
+    }).join('');
+}
+
+function toggleAdviceFocus(key) {
+    adviceFocus = adviceFocus.includes(key) ? adviceFocus.filter(k => k !== key) : [...adviceFocus, key];
+    saveAdviceOptions();
+    renderAdviceFocus();
+}
+
+function loadAdvice() {
+    loadAdviceOptions();
+    renderAdviceFocus();
+}
+
+function adviceQuery(format, withMerchants) {
+    const params = new URLSearchParams({
+        format,
+        include_transactions: String(withMerchants),
+        focus: adviceFocus.join(','),
+        lang: I18N.lang(),
+    });
+    const savings = document.getElementById('advice-savings').value.trim();
+    const debts = document.getElementById('advice-debts').value.trim();
+    const notes = document.getElementById('advice-notes').value.trim();
+    if (savings) params.set('savings_crc', savings);
+    if (debts) params.set('other_debts', debts);
+    if (notes) params.set('notes', notes);
+    return params.toString();
+}
+
 // The snapshot is a normal file download from the API (Content-Disposition: attachment).
 function downloadSnapshot(format) {
     const withTransactions = document.getElementById('export-transactions').checked;
-    window.location.href = `/api/export/snapshot?format=${format}&include_transactions=${withTransactions}`;
+    window.location.href = `/api/export/snapshot?${adviceQuery(format, withTransactions)}`;
 }
 
 // Copy the snapshot as text, ready to paste into a conversation (no file involved).
 async function copySnapshot() {
     const withTransactions = document.getElementById('export-transactions').checked;
     try {
-        const response = await fetch(`/api/export/snapshot?format=md&include_transactions=${withTransactions}`);
+        const response = await fetch(`/api/export/snapshot?${adviceQuery('md', withTransactions)}`);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         await navigator.clipboard.writeText(await response.text());
         showNotification(_t('Copied - paste it into the conversation'), 'success');
@@ -2104,6 +2195,7 @@ function transactionTitle(t) {
 async function loadTransactions(filters = {}, page = 0) {
     if (transactionsTab === 'income') return loadIncomeList();
     if (transactionsTab === 'recurring') return loadRecurringList();
+    loadTransactionReview();
     try {
         currentFilters = filters;
         currentPage = page;
@@ -2183,7 +2275,8 @@ function renderTransactionsTable(transactions) {
 
     const categoryCell = (t) => t.transaction_type !== 'purchase'
         ? `<span class="tx-na" title="${_t('Card payments and redemptions are not spending, so they have no category')}">—</span>`
-        : `<select class="transaction-category-select" onchange="updateTransactionCategory(${t.id}, this.value)">
+        : `<select class="transaction-category-select" data-merchant="${escapeHtml((t.commerce_name || '').trim())}"
+                   onchange="updateTransactionCategory(${t.id}, this.value, this.dataset.merchant)">
                <option value="" ${!t.category_id ? 'selected' : ''}>${_t('Uncategorized')}</option>
                ${allCategories.map(c =>
                    `<option value="${c.id}" ${c.id === t.category_id ? 'selected' : ''}>${escapeHtml(_tc(c.name))}</option>`
@@ -2269,15 +2362,119 @@ async function loadIncomeList() {
     }
 }
 
-async function updateTransactionCategory(transactionId, categoryId) {
+// ============================================================================
+// To review (Transactions): charges that look like a card hold later charged for real,
+// and deleted transactions a sync found again. The app asks; it never decides alone.
+// ============================================================================
+
+async function loadTransactionReview() {
+    const el = document.getElementById('tx-review');
+    if (!el) return;
+    let review;
+    try {
+        review = await API.Transactions.getReview();
+    } catch (e) {
+        el.hidden = true;
+        return;
+    }
+    const txLine = (t) => `${escapeHtml(t.commerce_name || '')} · <span class="money-value">${formatCurrency(t.amount, t.currency)}</span> · ${escapeHtml(formatDate(t.date))}${t.card_name ? ` · ${escapeHtml(t.card_name)}` : ''}`;
+    const holds = review.suspected_holds.map(h => `
+        <div class="tx-review-item">
+            <div class="tx-review-text">
+                <strong>${_t('Is this a card hold?')}</strong> ${txLine(h.hold)}
+                <div class="tx-review-sub">${_t('Then charged:')} ${h.charges.map(c =>
+                    `<span class="money-value">${formatCurrency(c.amount, c.currency)}</span> (${escapeHtml(formatDate(c.date))})`).join(' + ')}.
+                    ${_t('If the hold was replaced by these, remove it so it isn\'t counted twice.')}</div>
+            </div>
+            <div class="tx-review-actions">
+                <button class="btn btn-primary btn-sm" onclick="reviewRemoveHold(${h.hold.id})">${_t('Remove the hold')}</button>
+                <button class="btn btn-secondary btn-sm" onclick="reviewNotAHold(${h.hold.id})">${_t('It is a separate charge')}</button>
+            </div>
+        </div>`);
+    const back = review.resurfaced.map(r => `
+        <div class="tx-review-item">
+            <div class="tx-review-text">
+                <strong>${_t('Found again by the sync:')}</strong> ${txLine(r)}
+                <div class="tx-review-sub">${_t('You deleted it. Bring it back?')}</div>
+            </div>
+            <div class="tx-review-actions">
+                <button class="btn btn-secondary btn-sm" onclick="reviewKeepDeleted(${r.id})">${_t('Keep it deleted')}</button>
+                ${r.can_restore ? `<button class="btn btn-secondary btn-sm" onclick="reviewRestore(${r.id})">${_t('Bring it back')}</button>` : ''}
+            </div>
+        </div>`);
+    const reversals = (review.reversals || []).map(r => `
+        <div class="tx-review-item">
+            <div class="tx-review-text">
+                <strong>${_t('The bank reversed a charge:')}</strong> ${txLine(r)}
+                <div class="tx-review-sub">${r.candidate
+                    ? `${_t('It looks like this charge - remove it?')} ${txLine(r.candidate)}`
+                    : _t('No matching charge in the app (e.g. a card check whose charge sent no email) - nothing to remove.')}</div>
+            </div>
+            <div class="tx-review-actions">
+                ${r.candidate ? `<button class="btn btn-primary btn-sm" onclick="reviewApplyReversal(${r.id}, ${r.candidate.id})">${_t('Remove that charge')}</button>` : ''}
+                <button class="btn btn-secondary btn-sm" onclick="reviewDismissReversal(${r.id})">${r.candidate ? _t('Leave it') : _t('Got it')}</button>
+            </div>
+        </div>`);
+    const items = [...reversals, ...holds, ...back];
+    el.hidden = !items.length || ['payments', 'income', 'recurring'].includes(transactionsTab);
+    el.innerHTML = items.length ? `<h4 class="tx-review-title">${_t('To review')}</h4>${items.join('')}` : '';
+}
+
+async function reviewAction(fn, message) {
+    try {
+        await fn();
+        showNotification(message, 'success');
+        await loadTransactions(currentFilters, currentPage);
+    } catch (error) {
+        showNotification(_t('Failed: {error}', { error: _t(error.message) }), 'error');
+    }
+}
+const reviewRemoveHold = (id) => reviewAction(() => API.Transactions.delete(id), _t('Hold removed - it won\'t come back on the next sync'));
+const reviewNotAHold = (id) => reviewAction(() => API.Transactions.notAHold(id), _t('Kept as a separate charge'));
+const reviewApplyReversal = (id, txnId) => reviewAction(() => API.Transactions.applyReversal(id, txnId), _t('Charge removed'));
+const reviewDismissReversal = (id) => reviewAction(() => API.Transactions.dismissReversal(id), _t('Done'));
+const reviewKeepDeleted = (id) => reviewAction(() => API.Transactions.keepDeleted(id), _t('Kept deleted'));
+const reviewRestore = (id) => reviewAction(() => API.Transactions.restoreDeleted(id), _t('Brought back'));
+
+// Saved for this transaction right away; then the choice to keep it for the merchant:
+// a rule for its future transactions, applied now to its earlier ones too.
+async function updateTransactionCategory(transactionId, categoryId, merchant = '') {
     try {
         await API.Transactions.update(transactionId, {
             category_id: categoryId || null
         });
-        showNotification(_t('Category updated'), 'success');
     } catch (error) {
         console.error('Failed to update category:', error);
         showNotification(_t('Failed to update category'), 'error');
+        return;
+    }
+    if (!categoryId || !merchant) {
+        showNotification(_t('Category updated'), 'success');
+        return;
+    }
+    const category = allCategories.find(c => c.id === parseInt(categoryId, 10));
+    const shortName = merchant.length > 28 ? merchant.slice(0, 27) + '…' : merchant;
+    showActionToast(
+        _t('Category updated. Use {category} for {merchant} from now on?',
+           { category: category ? _tc(category.name) : '', merchant }),
+        [
+            { label: _t('Just this one') },
+            { label: _t('Always for {merchant}', { merchant: shortName }), primary: true,
+              onClick: () => rememberMerchantCategory(transactionId, parseInt(categoryId, 10)) },
+        ]);
+}
+
+async function rememberMerchantCategory(transactionId, categoryId) {
+    try {
+        const r = await API.Transactions.rememberCategory(transactionId, categoryId);
+        const others = r.updated;    // the one just changed was already saved, so not counted
+        showNotification(others
+            ? _tp(others, 'Saved for {merchant} - {n} earlier one updated too', 'Saved for {merchant} - {n} earlier ones updated too', { merchant: r.merchant, n: others })
+            : _t('Saved for {merchant} - new ones will get it', { merchant: r.merchant }), 'success');
+        if (others && currentView === 'transactions') await loadTransactions(currentFilters, currentPage);
+    } catch (error) {
+        console.error('Failed to save the rule:', error);
+        showNotification(_t('Failed: {error}', { error: _t(error.message) }), 'error');
     }
 }
 
@@ -2403,6 +2600,7 @@ function populateTransactionFilterOptions() {
     const categorySelect = document.getElementById('filter-category');
     const previousCategory = categorySelect.value;
     categorySelect.innerHTML = `<option value="">${_t('All categories')}</option>` +
+        `<option value="none">${_t('Uncategorized')}</option>` +
         allCategories.map(c => `<option value="${c.id}">${escapeHtml(_tc(c.name))}</option>`).join('');
     categorySelect.value = previousCategory;
 
@@ -2425,6 +2623,16 @@ function applyFilters() {
     document.getElementById('tx-clear-filters').hidden = !Object.values(filters).some(Boolean);
 
     loadTransactions(filters, 0);
+}
+
+// "N need a category" counts every date, so the list it opens must too: Spending tab,
+// all dates, only uncategorized - otherwise older ones (an imported statement) stay hidden.
+async function showUncategorized() {
+    transactionsTab = 'spending';
+    await showView('transactions');
+    setTxPeriod({ mode: 'all' }, { apply: false });
+    document.getElementById('filter-category').value = 'none';
+    applyFilters();
 }
 
 function clearFilters() {
@@ -3998,8 +4206,8 @@ async function loadCategories() {
             API.CategorizationRules.getAll(),
             API.Analytics.getDashboardSummary().catch(() => null),
         ]);
-        allCategories = categories;
-        renderCategories(categories, rules);
+        allCategories = withoutFallbackCategory(categories);
+        renderCategories(allCategories, rules);
         renderCategoriesStatus(summary);
     } catch (error) {
         console.error('Failed to load categories:', error);
@@ -4014,7 +4222,7 @@ function renderCategoriesStatus(summary) {
     if (n) {
         el.innerHTML = `<span>${escapeHtml(_tp(n, '{n} purchase has no category.', '{n} purchases have no category.', { n }))}
             ${escapeHtml(_t('Add a rule for its merchant, then re-apply the rules.'))}</span>
-            <a href="/transactions" data-go="transactions">${escapeHtml(_t('See them'))} →</a>`;
+            <a href="/transactions" onclick="event.preventDefault(); showUncategorized()">${escapeHtml(_t('See them'))} →</a>`;
     }
 }
 
@@ -4406,18 +4614,17 @@ async function triggerReconnectGmail() {
 // ============================================================================
 
 function closeModal() {
+    // Every modal, so a new one can't be left open (the recurring payment one was).
     document.getElementById('modal-overlay').style.display = 'none';
-    document.getElementById('modal-card').style.display = 'none';
-    document.getElementById('modal-category').style.display = 'none';
-    document.getElementById('modal-email-source').style.display = 'none';
-    document.getElementById('modal-billing-cycles').style.display = 'none';
-    document.getElementById('modal-installment-plan').style.display = 'none';
-    document.getElementById('modal-income').style.display = 'none';
-    document.getElementById('modal-transaction').style.display = 'none';
-    document.getElementById('modal-payoff').style.display = 'none';
+    document.querySelectorAll('.modal').forEach(m => { m.style.display = 'none'; });
     currentCard = null;
     currentCategory = null;
     splitSourceTransaction = null;
+}
+
+// The account link only means something for a debit card.
+function syncCardAccountField() {
+    document.getElementById('card-account-group').hidden = document.getElementById('card-type').value !== 'debit';
 }
 
 function showAddCardModal() {
@@ -4426,6 +4633,7 @@ function showAddCardModal() {
     document.getElementById('card-form').reset();
     document.getElementById('card-id').value = '';
     document.getElementById('card-color').value = '#4F46E5';
+    syncCardAccountField();
 
     // Populate category dropdown
     populateCardCategoryDropdown();
@@ -4455,6 +4663,9 @@ async function editCard(id) {
         document.getElementById('card-id').value = card.id;
         document.getElementById('card-name').value = card.name;
         document.getElementById('card-last-four').value = card.last_four || '';
+        document.getElementById('card-account-last4').value = card.account_last4 || '';
+        document.getElementById('card-type').value = card.card_type || 'credit';
+        syncCardAccountField();
         document.getElementById('card-bank').value = card.bank || '';
         document.getElementById('card-type').value = card.card_type || 'credit';
         document.getElementById('card-color').value = card.color || '#4F46E5';
@@ -4484,6 +4695,8 @@ async function saveCard(event) {
     const cardData = {
         name: document.getElementById('card-name').value,
         last_four: document.getElementById('card-last-four').value || null,
+        account_last4: document.getElementById('card-type').value === 'debit'
+            ? (document.getElementById('card-account-last4').value || null) : null,
         bank: document.getElementById('card-bank').value || null,
         card_type: document.getElementById('card-type').value,
         color: document.getElementById('card-color').value,
@@ -4828,6 +5041,8 @@ window.handleStatementFiles = handleStatementFiles;
 window.submitPayment = submitPayment;
 window.downloadSnapshot = downloadSnapshot;
 window.copySnapshot = copySnapshot;
+window.toggleAdviceFocus = toggleAdviceFocus;
+window.saveAdviceOptions = saveAdviceOptions;
 window.removeStatement = removeStatement;
 window.removePayment = removePayment;
 window.handleStatementDrop = handleStatementDrop;
@@ -5261,7 +5476,7 @@ async function loadRecurringList() {
         const monthlyCrc = active.reduce((a, s) => a + parseFloat(s.amount) * (s.currency === 'USD' ? rate : 1), 0);
         renderTransactionTotals(active.length ? { CRC: { total: monthlyCrc, count: active.length } } : {});
         document.getElementById('transaction-totals').innerHTML = active.length
-            ? `<span class="transaction-totals-item"><strong class="money-value">${formatCurrency(monthlyCrc, 'CRC')}</strong> ${_t('a month in {n} recurring payments', { n: active.length })} · <span class="money-value">${formatCurrency(monthlyCrc * 12, 'CRC')}</span> ${_t('a year')}</span>`
+            ? `<span class="transaction-totals-item"><strong class="money-value">${formatCurrency(monthlyCrc, 'CRC')}</strong> ${_tp(active.length, 'a month in {n} recurring payment', 'a month in {n} recurring payments', { n: active.length })} · <span class="money-value">${formatCurrency(monthlyCrc * 12, 'CRC')}</span> ${_t('a year')}</span>`
             : '';
 
         const tracked = new Set(subs.map(s => s.name.trim().toUpperCase()));

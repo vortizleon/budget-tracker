@@ -502,6 +502,9 @@ class EmailParser:
             'transaction_type': transaction_type,
             'description': subject,
             'raw_text': text[:500],  # Store first 500 chars for debugging
+            # "Tu reversión fue procesada" (Promerica): the bank undid a charge - money
+            # back on the card, never a new purchase.
+            'is_reversal': 'reversi' in subject_lower or 'reversión fue realizada' in text.lower(),
         }
 
         return result

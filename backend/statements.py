@@ -1,4 +1,5 @@
 """Save parsed statements to the database (upload and re-parse)."""
+import dataclasses
 import json
 import logging
 import re
@@ -115,7 +116,8 @@ def import_movements(db: Session, parsed: sp.ParsedStatement, card: Optional[mod
     for n, mv in enumerate(parsed.movements, start=1):
         # gmail_message_id is the table's unique "where did this come from" key.
         key = f"statement:{parsed.bank}:{parsed.account_last4}:{parsed.period}:{n}"
-        if db.query(models.Transaction.id).filter(models.Transaction.gmail_message_id == key).first():
+        if (db.query(models.Transaction.id).filter(models.Transaction.gmail_message_id == key).first()
+                or crud.note_resurfaced(db, key)):
             continue
         category_id = (crud.match_category_rule(db, mv.merchant) or (card.default_category_id if card else None)
                        if mv.kind == "purchase" else None)
@@ -159,16 +161,55 @@ _CARD_PAYMENT = re.compile(r"^PAGO \d{4,6}\*+\d{4}\b|PAGO[_ ]DE[_ ]TARJETA", re.
 _OWN_TRANSFER = re.compile(r"^TEF A\s*:\s*(\d{6,})")
 # The bank posts a purchase a day or two after the alert email that Gmail sync saw.
 _SAME_PURCHASE_DAYS = 2
+# A dollar purchase charged to a colones account shows up converted (and with its IVA on a
+# separate "IVA -<merchant>" line); Gmail has it in dollars. Colones per dollar that count as
+# "the same amount" when the merchant name also matches.
+_FX_RANGE = (Decimal(400), Decimal(700))
+
+
+def _merge_tax_lines(spending):
+    """Fold each "IVA ..." line into the purchase with the same reference and date."""
+    is_tax = lambda mv: mv.description.upper().startswith("IVA")
+    out = [[n, mv] for n, mv in spending if not is_tax(mv)]
+    for n, tax in ((n, mv) for n, mv in spending if is_tax(mv)):
+        host = next((h for h in out if h[1].reference == tax.reference and h[1].date == tax.date), None)
+        if host is None:
+            out.append([n, tax])
+        else:
+            host[1] = dataclasses.replace(host[1], amount=host[1].amount + tax.amount)
+    return sorted((tuple(h) for h in out), key=lambda h: h[0])
+
+
+def _merchant_words(name: str):
+    return {w for w in re.findall(r"[a-z]{4,}", (name or "").lower())}
+
+
+def _same_purchase(t: models.Transaction, mv, currency: str) -> bool:
+    if abs((t.date - mv.date).days) > _SAME_PURCHASE_DAYS:
+        return False
+    if t.currency == currency:
+        return Decimal(str(t.amount)) == mv.amount
+    if currency == "CRC" and t.currency == "USD" and t.amount:
+        rate = mv.amount / Decimal(str(t.amount))
+        return _FX_RANGE[0] <= rate <= _FX_RANGE[1] and bool(
+            _merchant_words(t.commerce_name) & _merchant_words(mv.description))
+    return False
 
 
 def debit_card(db: Session, acct: sp.DebitAccountStatement, create: bool) -> Optional[models.Card]:
-    """The app's card for a bank account: the one whose last 4 digits are the account's,
-    otherwise (if create) a new debit card named after the account."""
-    card = db.query(models.Card).filter(models.Card.last_four == acct.account_last4).first()
+    """The app's card for a bank account: the debit card linked to that account (its
+    "account_last4"), else a card whose own last 4 happen to be the account's, otherwise
+    (if create) a new debit card for the account. The account's number is not the card's:
+    link an existing card to the account in Cards to keep its movements together."""
+    card = (db.query(models.Card).filter(models.Card.account_last4 == acct.account_last4).first()
+            or db.query(models.Card).filter(models.Card.last_four == acct.account_last4,
+                                            models.Card.account_last4.is_(None)).first())
     if card is None and create:
         card = models.Card(
-            name=f"{acct.bank} {acct.brand or 'Débito'} ••{acct.account_last4}".replace("  ", " "),
-            last_four=acct.account_last4, card_type="debit", bank=acct.bank,
+            # No brand printed = an account with no card (savings): name it as the account.
+            name=(f"{acct.bank} {acct.brand} - cuenta ••{acct.account_last4}" if acct.brand
+                  else f"{acct.bank} cuenta ••{acct.account_last4}"),
+            account_last4=acct.account_last4, card_type="debit", bank=acct.bank,
             supports_crc=acct.currency == "CRC", supports_usd=acct.currency == "USD",
         )
         db.add(card)
@@ -207,6 +248,7 @@ def import_debit_accounts(db: Session, accounts: List[sp.DebitAccountStatement])
                 summary["skipped_payments"] += 1
                 continue
             spending.append((n, mv))
+        spending = _merge_tax_lines(spending)
         if not spending:
             continue
 
@@ -215,10 +257,10 @@ def import_debit_accounts(db: Session, accounts: List[sp.DebitAccountStatement])
         hi = max(mv.date for _, mv in spending) + timedelta(days=_SAME_PURCHASE_DAYS)
         existing = (db.query(models.Transaction)
                     .filter(models.Transaction.date.between(lo, hi),
-                            models.Transaction.currency == acct.currency,
                             models.Transaction.transaction_type == "purchase")
                     .all())
         already_keys = {t.gmail_message_id for t in existing if (t.gmail_message_id or "").startswith(prefix)}
+        deleted_keys = crud.deleted_source_keys(db, prefix)     # deleted by hand: not re-added, asked about
         # Transactions from elsewhere (Gmail, typed by hand); each one can stand in for one line only.
         # Lines of other imported statements (credit cards) are never the same purchase.
         others = [t for t in existing if not (t.gmail_message_id or "").startswith("statement:")]
@@ -226,11 +268,14 @@ def import_debit_accounts(db: Session, accounts: List[sp.DebitAccountStatement])
         card = None
         for n, mv in spending:
             key = f"{prefix}{n}"
+            if key in deleted_keys:
+                crud.note_resurfaced(db, key)
+                summary["already_had"] += 1
+                continue
             if key in already_keys:
                 summary["already_had"] += 1
                 continue
-            twin = next((t for t in others if Decimal(str(t.amount)) == mv.amount
-                         and abs((t.date - mv.date).days) <= _SAME_PURCHASE_DAYS), None)
+            twin = next((t for t in others if _same_purchase(t, mv, acct.currency)), None)
             if twin is not None:
                 others.remove(twin)
                 summary["already_had"] += 1
