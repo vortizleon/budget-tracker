@@ -1,6 +1,6 @@
 """Pydantic schemas for API requests and responses."""
 from pydantic import BaseModel, Field, ConfigDict, StringConstraints
-from typing import Annotated, Optional, List
+from typing import Annotated, Literal, Optional, List
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -565,6 +565,33 @@ class BudgetDebtLine(BaseModel):
     # "plan": the payoff plan's payment for the month; "paid": what was really paid
     # toward the old balance (used when it is more than the plan, or there is no plan)
     source: str = "plan"
+
+
+class SalaryBreakdownRequest(BaseModel):
+    """Gross salary of one payment (colones) -> Costa Rica deductions (cr_payroll.py)."""
+    gross: Decimal = Field(gt=0, le=Decimal("1000000000"))
+    date: date
+    period: Literal["monthly", "biweekly"] = "monthly"
+    children: int = Field(default=0, ge=0, le=20)
+    spouse: bool = False
+    association_pct: Decimal = Field(default=Decimal("0"), ge=0, le=100)
+    other: Decimal = Field(default=Decimal("0"), ge=0)
+
+
+class SalaryDeduction(BaseModel):
+    key: str
+    rate: Optional[Decimal] = None
+    amount: Decimal
+
+
+class SalaryBreakdownResponse(BaseModel):
+    gross: Decimal
+    lines: List[SalaryDeduction]
+    total_deductions: Decimal
+    net: Decimal
+    rates_year: int
+    outdated: bool
+    source: str
 
 
 class IncomeEntryCreate(BaseModel):

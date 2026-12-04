@@ -2438,3 +2438,16 @@ details.maintenance-action .date-range-row .input {
 .budget-debt-link { display: inline-block; margin-top: 4px; font-weight: 600; color: var(--primary); text-decoration: none; }
 .budget-extra-note { margin-top: 10px; }
 .budget-window { margin: -8px 0 var(--spacing-md); font-size: 13px; color: var(--text-secondary); }
+
+/* Income form: gross salary -> deductions */
+.income-mode { display: flex; width: 100%; }
+.income-mode button { flex: 1; }
+.income-spouse { display: flex; align-items: flex-end; padding-bottom: 10px; }
+.salary-breakdown { border: 1px solid var(--border-color); border-radius: var(--border-radius); padding: 12px 14px; margin-bottom: var(--spacing-md); }
+.salary-breakdown:empty { display: none; }
+.sb-row { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.sb-deduction { color: var(--text-secondary); }
+.sb-rate { color: var(--text-tertiary); font-size: 12px; }
+.sb-net { border-top: 1px solid var(--border-color); margin-top: 6px; padding-top: 8px; font-weight: 700; font-size: 15px; }
+.sb-net.negative { color: var(--danger); }
+.salary-breakdown .field-hint { margin-top: 8px; }

@@ -6,6 +6,34 @@ window.I18N_ES = {
 
   // ===== Static page (index.html) =====
 
+  // --- Income: gross salary and Costa Rica deductions
+  "The amount is": "El monto es",
+  "Net (after deductions)": "Neto (con rebajos)",
+  "Gross (before deductions)": "Bruto (sin rebajos)",
+  "Amount received": "Monto recibido",
+  "What reached the account, after CCSS, income tax and other deductions.": "Lo que llegó a la cuenta, después de CCSS, impuesto al salario y otros rebajos.",
+  "Gross salary": "Salario bruto",
+  "Paid": "Se paga",
+  "Once a month": "Una vez al mes",
+  "Twice a month": "Dos veces al mes (quincenal)",
+  "Children (tax credit)": "Hijos (crédito fiscal)",
+  "Spouse (tax credit)": "Cónyuge (crédito fiscal)",
+  "Solidarity association (%)": "Asociación solidarista (%)",
+  "Other deductions": "Otros rebajos",
+  "Loans, savings...": "Préstamos, ahorros...",
+  "CCSS - health (SEM)": "CCSS: salud (SEM)",
+  "CCSS - pension (IVM)": "CCSS: pensión (IVM)",
+  "Banco Popular (LPT)": "Banco Popular (LPT)",
+  "Income tax": "Impuesto al salario",
+  "Solidarity association": "Asociación solidarista",
+  "Type the gross salary to see the deductions.": "Escribir el salario bruto para ver los rebajos.",
+  "Net (what arrives)": "Neto (lo que llega)",
+  "Using the {year} rates: check whether they changed this year.": "Se usan las tasas de {year}: revisar si cambiaron este año.",
+  "{year} rates: CCSS 10.83% and Hacienda's salary tax brackets. The employer may round or split the tax slightly differently.": "Tasas {year}: CCSS 10,83% y tramos del impuesto al salario de Hacienda. El patrono puede redondear o repartir el impuesto un poco distinto.",
+  "The deductions are larger than the salary - check the amounts.": "Los rebajos son mayores que el salario: revisar los montos.",
+  "gross {amount}": "bruto {amount}",
+
+
   // --- Categories: add the defaults
   "+ Default categories": "+ Categorías predeterminadas",
   "Adds the suggested categories that are missing; existing ones stay as they are": "Agrega las categorías sugeridas que falten; las existentes no cambian",

@@ -1325,8 +1325,55 @@
                         <p class="field-hint">Counts toward the budget for this date's month.</p>
                     </div>
                     <div class="form-group">
-                        <label>Amount</label>
+                        <label>The amount is</label>
+                        <div class="segmented income-mode" id="income-mode" role="group" aria-label="The amount is">
+                            <button type="button" data-mode="net" class="active" onclick="setIncomeMode('net')">Net (after deductions)</button>
+                            <button type="button" data-mode="gross" onclick="setIncomeMode('gross')">Gross (before deductions)</button>
+                        </div>
+                    </div>
+                    <div class="form-group" id="income-amount-group">
+                        <label>Amount received</label>
                         <input type="text" inputmode="decimal" autocomplete="off" data-money id="income-amount" class="input" step="0.01" min="0.01" required>
+                        <p class="field-hint">What reached the account, after CCSS, income tax and other deductions.</p>
+                    </div>
+                    <!-- Gross salary: Costa Rica deductions worked out by the backend (cr_payroll.py) -->
+                    <div id="income-gross-fields" hidden>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label>Gross salary</label>
+                                <input type="text" inputmode="decimal" autocomplete="off" data-money id="income-gross" class="input" oninput="scheduleSalaryBreakdown()">
+                            </div>
+                            <div class="form-group">
+                                <label>Paid</label>
+                                <select id="income-period" class="input" onchange="scheduleSalaryBreakdown()">
+                                    <option value="monthly">Once a month</option>
+                                    <option value="biweekly">Twice a month</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label>Children (tax credit)</label>
+                                <input type="number" id="income-children" class="input" min="0" max="20" step="1" value="0" oninput="scheduleSalaryBreakdown()">
+                            </div>
+                            <div class="form-group income-spouse">
+                                <label class="checkbox-label">
+                                    <input type="checkbox" id="income-spouse" onchange="scheduleSalaryBreakdown()">
+                                    Spouse (tax credit)
+                                </label>
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label>Solidarity association (%)</label>
+                                <input type="number" id="income-association" class="input" min="0" max="100" step="0.01" placeholder="0" oninput="scheduleSalaryBreakdown()">
+                            </div>
+                            <div class="form-group">
+                                <label>Other deductions</label>
+                                <input type="text" inputmode="decimal" autocomplete="off" data-money id="income-other" class="input" placeholder="Loans, savings..." oninput="scheduleSalaryBreakdown()">
+                            </div>
+                        </div>
+                        <div id="income-breakdown" class="salary-breakdown" aria-live="polite"></div>
                     </div>
                     <div class="form-group">
                         <label>Currency</label>

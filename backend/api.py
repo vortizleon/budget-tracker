@@ -946,6 +946,14 @@ def list_income(start_date: Optional[date] = None, end_date: Optional[date] = No
     return budgets.list_income(db, start_date, end_date)
 
 
+@app.post("/api/income/salary-breakdown", response_model=schemas.SalaryBreakdownResponse)
+def salary_breakdown(body: schemas.SalaryBreakdownRequest):
+    """Costa Rica: CCSS, income tax and optional deductions for a gross salary payment."""
+    from . import cr_payroll
+    return cr_payroll.salary_breakdown(body.gross, body.date.year, body.period, body.children,
+                                       body.spouse, body.association_pct, body.other)
+
+
 @app.post("/api/income", response_model=schemas.IncomeEntryResponse, status_code=201)
 def create_income(data: schemas.IncomeEntryCreate, db: Session = Depends(get_db)):
     """Log a received payment."""
