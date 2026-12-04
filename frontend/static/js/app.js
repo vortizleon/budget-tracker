@@ -4603,6 +4603,35 @@ async function triggerSyncRange() {
     }
 }
 
+// Settings > Start from zero. Asks for a typed word, not just OK: this erases everything.
+async function resetEverything(button) {
+    const word = _t('ERASE');
+    const inBrowser = document.documentElement.classList.contains('browser-only');
+    const message = [
+        _t('This erases all transactions, cards, budgets, statements, income and card rates.'),
+        inBrowser
+            ? _t('Nothing is kept in this browser: download a backup first if it might be needed.')
+            : _t('A copy of the current data is saved in the backups folder first.'),
+        _t('Type {word} to confirm.', { word }),
+    ].join('\n\n');
+    const typed = prompt(message);
+    if (typed === null) return;
+    if (typed.trim().toUpperCase() !== word.toUpperCase()) {
+        showNotification(_t('Nothing was erased: the word didn\'t match.'), 'info');
+        return;
+    }
+    if (button) button.disabled = true;
+    try {
+        await API.Maintenance.resetEverything();
+        showNotification(_t('Everything was erased. Starting from zero.'), 'success');
+        // Reload so no view keeps old data in memory.
+        setTimeout(() => { window.location.href = pathForView('dashboard'); }, 900);
+    } catch (error) {
+        showNotification(_t('Could not erase the data: {error}', { error: _t(error.message) }), 'error');
+        if (button) button.disabled = false;
+    }
+}
+
 async function triggerRecategorize(btn = document.getElementById('btn-recategorize')) {
     const originalLabel = btn.textContent;
     btn.disabled = true;

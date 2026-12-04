@@ -2438,3 +2438,6 @@ details.maintenance-action .date-range-row .input {
 .budget-debt-link { display: inline-block; margin-top: 4px; font-weight: 600; color: var(--primary); text-decoration: none; }
 .budget-extra-note { margin-top: 10px; }
 .budget-window { margin: -8px 0 var(--spacing-md); font-size: 13px; color: var(--text-secondary); }
+
+/* Settings > Start from zero */
+.set-card-danger .set-card-icon { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }

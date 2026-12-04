@@ -1053,6 +1053,24 @@
                             <button id="btn-recategorize" class="btn btn-secondary" onclick="triggerRecategorize(this)">Re-apply</button>
                         </div>
                     </section>
+
+                    <!-- Start from zero -->
+                    <section class="set-card set-card-danger">
+                        <header class="set-card-head">
+                            <span class="set-card-icon"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></span>
+                            <div class="set-card-titles">
+                                <h3>Start from zero</h3>
+                                <p>Erase everything and leave the app as freshly installed.</p>
+                            </div>
+                        </header>
+                        <div class="set-row">
+                            <div>
+                                <strong>Erase all data</strong>
+                                <p class="field-hint">Transactions, cards, budgets, statements, income and card rates. The default categories and bank senders come back; the Gmail connection stays.</p>
+                            </div>
+                            <button id="btn-reset-all" class="btn btn-danger" onclick="resetEverything(this)">Erase…</button>
+                        </div>
+                    </section>
                 </div>
             </div>
         </main>
