@@ -6,6 +6,10 @@ window.I18N_ES = {
 
   // ===== Static page (index.html) =====
 
+  // --- Phone-width top bar
+  "Open menu": "Abrir menú",
+  "Close menu": "Cerrar menú",
+
   // --- Dashboard statement upload + Settings redesign
   "Aguinaldo, bonus, stocks, money someone paid back. It comes on top of your salary (which still counts as expected until it arrives) and isn't budgeted - it pays card debt first.": "Aguinaldo, bono, acciones, dinero que alguien devolvió. Se suma al salario (que sigue contando como esperado hasta que llegue) y no se presupuesta: primero paga deuda de tarjetas.",
   "Extra - not my regular salary": "Extra: no es el salario regular",

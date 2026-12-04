@@ -850,3 +850,59 @@
 
 .advice-about { display: grid; gap: var(--spacing-sm, 8px); max-width: 640px; }
 .advice-about textarea { resize: vertical; font: inherit; }
+
+/* ============================================================================
+   Phone widths: transaction rows become stacked cards
+     merchant ........ amount
+     date ........... actions
+     category | card (kind)
+   ============================================================================ */
+@media (max-width: 768px) {
+    .transactions-table .transaction-table-row.header { display: none; }
+    .transactions-table .transaction-table-row,
+    .tx-layout-spending .transaction-table-row,
+    .tx-layout-payments .transaction-table-row,
+    .tx-layout-all .transaction-table-row,
+    .tx-layout-income .transaction-table-row {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+        grid-template-areas:
+            "title title amount"
+            "date  date  actions"
+            "c3    c4    c4"
+            "c6    c6    c6";
+        gap: 6px var(--spacing-sm);
+        padding: 12px var(--spacing-md);
+    }
+    .transaction-table-row > * { min-width: 0; }
+    .transaction-table-row .tx-title { font-weight: 500; overflow-wrap: anywhere; }
+    .transaction-table-row .tx-amount { text-align: right; white-space: nowrap; font-weight: 600; }
+    .transaction-table-row .transaction-actions { justify-content: flex-end; }
+    .transaction-table-row select { width: 100%; max-width: 100%; }
+
+    /* spending / payments: date, title, category|kind, card, amount, actions */
+    .tx-layout-spending .transaction-table-row > :nth-child(1),
+    .tx-layout-payments .transaction-table-row > :nth-child(1),
+    .tx-layout-all .transaction-table-row > :nth-child(1),
+    .tx-layout-income .transaction-table-row > :nth-child(1) { grid-area: date; }
+    .tx-layout-spending .transaction-table-row > :nth-child(2),
+    .tx-layout-payments .transaction-table-row > :nth-child(2),
+    .tx-layout-all .transaction-table-row > :nth-child(2),
+    .tx-layout-income .transaction-table-row > :nth-child(2) { grid-area: title; }
+    .tx-layout-spending .transaction-table-row > :nth-child(3),
+    .tx-layout-payments .transaction-table-row > :nth-child(3),
+    .tx-layout-all .transaction-table-row > :nth-child(3) { grid-area: c3; }
+    .tx-layout-spending .transaction-table-row > :nth-child(4),
+    .tx-layout-payments .transaction-table-row > :nth-child(4),
+    .tx-layout-all .transaction-table-row > :nth-child(4) { grid-area: c4; }
+    .tx-layout-spending .transaction-table-row > :nth-child(5),
+    .tx-layout-payments .transaction-table-row > :nth-child(5),
+    .tx-layout-all .transaction-table-row > :nth-child(5) { grid-area: amount; }
+    .tx-layout-spending .transaction-table-row > :nth-child(6),
+    .tx-layout-payments .transaction-table-row > :nth-child(6) { grid-area: actions; }
+    /* all: ... amount, kind, actions */
+    .tx-layout-all .transaction-table-row > :nth-child(6) { grid-area: c6; }
+    .tx-layout-all .transaction-table-row > :nth-child(7) { grid-area: actions; }
+    /* income: date, description, amount, actions */
+    .tx-layout-income .transaction-table-row > :nth-child(3) { grid-area: amount; }
+    .tx-layout-income .transaction-table-row > :nth-child(4) { grid-area: actions; }
+}

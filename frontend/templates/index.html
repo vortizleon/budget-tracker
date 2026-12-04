@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="es">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -38,8 +38,17 @@
 </head>
 <body>
     <div class="app-container">
+        <!-- Phone-width top bar: opens the sidebar as a drawer (hidden on wider screens) -->
+        <header class="mobile-topbar">
+            <button type="button" class="icon-btn mobile-menu-btn" id="mobile-menu-btn" onclick="toggleMobileNav()" aria-label="Open menu" aria-controls="app-sidebar" aria-expanded="false">
+                <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+            </button>
+            <span class="app-logo" aria-hidden="true">₡</span>
+            <span class="mobile-topbar-title" id="mobile-topbar-title"></span>
+        </header>
+        <div class="sidebar-backdrop" id="sidebar-backdrop" onclick="closeMobileNav()"></div>
         <!-- Sidebar Navigation -->
-        <aside class="sidebar">
+        <aside class="sidebar" id="app-sidebar">
             <div class="sidebar-header">
                 <span class="app-logo" aria-hidden="true">₡</span>
                 <div class="sidebar-header-actions">
