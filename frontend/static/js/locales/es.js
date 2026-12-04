@@ -6,6 +6,22 @@ window.I18N_ES = {
 
   // ===== Static page (index.html) =====
 
+  // --- Categories: add the defaults
+  "+ Default categories": "+ Categorías predeterminadas",
+  "Adds the suggested categories that are missing; existing ones stay as they are": "Agrega las categorías sugeridas que falten; las existentes no cambian",
+  "Add the default categories": "Agregar las categorías predeterminadas",
+  "{n} category added": "{n} categoría agregada",
+  "{n} categories added": "{n} categorías agregadas",
+  "All the default categories are already here": "Ya están todas las categorías predeterminadas",
+  "Failed to add the default categories": "No se pudieron agregar las categorías predeterminadas",
+
+  // --- Dashboard: nothing recorded yet
+  "Nothing here yet": "Todavía no hay nada",
+  "No purchases so far this month": "Todavía no hay compras este mes",
+  "Upload a statement or add a purchase to get started": "Subir un estado de cuenta o agregar una compra para empezar",
+  "Not yet": "Todavía no",
+  "Appears once there are purchases": "Aparece cuando haya compras",
+
   // --- Phone-width top bar
   "Open menu": "Abrir menú",
   "Close menu": "Cerrar menú",
@@ -222,7 +238,7 @@ window.I18N_ES = {
   "Import a statement": "Importar un estado de cuenta",
   "Upload the bank's PDF, plus Gmail and app settings.": "Subir el PDF del banco, además de Gmail y la configuración.",
   "of {amount} income": "de {amount} de ingreso",
-  "Log a paycheck in Budgets": "Registrar un salario en Presupuestos",
+  "Log a paycheck": "Registrar un salario",
   "{n} days left in the month": "Quedan {n} días del mes",
   "{amount} left this month": "{amount} disponibles este mes",
   "Set up your budgets": "Configurar presupuestos",

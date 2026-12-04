@@ -16,7 +16,10 @@ Each person's data never leaves their browser either way. Standard library only.
 Layout of OUT_DIR:
     index.html, 404.html   frontend/templates/index.html, static paths made relative, plus
                            <base> and webapp.js (404.html: GitHub Pages serves it for
-                           /budgets etc., so a reload on any view still opens the app)
+                           any unknown path)
+    <view>/index.html      the same page once per view (budgets/, categories/, ...: the
+                           backend's SPA_VIEWS), so opening or reloading /categories works
+                           on any static server, `python -m http.server` included
     static/                frontend/static
     web/worker.js          the Web Worker that runs Python
     py/backend/*.py        the backend, unchanged
@@ -83,6 +86,16 @@ def page(base: str, password: str = "") -> str:
     return html.replace("<head>", head, 1)
 
 
+def spa_views() -> list:
+    """The view URLs the local server answers (backend/api.py SPA_VIEWS), read as text so
+    this script stays standard-library only."""
+    src = (ROOT / "backend" / "api.py").read_text(encoding="utf8")
+    match = re.search(r"^SPA_VIEWS = \[(.*?)\]", src, re.M | re.S)
+    if not match:
+        raise SystemExit("couldn't find SPA_VIEWS in backend/api.py")
+    return re.findall(r'"([a-z-]+)"', match.group(1))
+
+
 def build(out: Path, base: str, password: str = "") -> None:
     if not (base.startswith("/") and base.endswith("/")):
         raise SystemExit("--base must start and end with '/', e.g. /budget-tracker/")
@@ -96,6 +109,9 @@ def build(out: Path, base: str, password: str = "") -> None:
     html = page(base, password)
     (out / "index.html").write_text(html, encoding="utf8")
     (out / "404.html").write_text(html, encoding="utf8")
+    for view in spa_views():                    # /categories -> categories/index.html
+        (out / view).mkdir()
+        (out / view / "index.html").write_text(html, encoding="utf8")
     (out / ".nojekyll").write_text("")          # serve folders/files as they are
 
     shutil.copytree(ROOT / "frontend" / "static", out / "static",

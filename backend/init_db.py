@@ -10,39 +10,14 @@ from backend.models import Card, Account, Category, EmailSource, Subscription
 
 
 def create_default_categories(db):
-    """Create default expense categories, with the colors/icons already tuned
-    through real use - new users get a dashboard that looks finished instead
-    of a wall of gray folder icons."""
-    default_categories = [
-        # (name, type, color, icon)
-        ("Supermarket", "expense", "#56B35C", "🍅"),
-        ("Restaurants", "expense", "#E356E6", "🍛"),
-        ("Takeout", "expense", "#8F0015", "🍟"),
-        ("Transportation", "expense", "#E10E0E", "🚗"),
-        ("Entertainment", "expense", "#FFDD00", "🥂"),
-        ("Shopping", "expense", "#80FF00", "👕"),
-        ("Health", "expense", "#347A1A", "🩻"),
-        ("Utilities", "expense", "#6A92E2", "🚰"),
-        ("Home Services", "expense", "#6B7280", "📁"),
-        ("Rent/Mortgage", "expense", "#FFA200", "🏡"),
-        ("Subscriptions", "expense", "#141AC2", "📺"),
-        ("Seguros Tarjetas", "expense", "#6B7280", "💳"),
-        ("Transactions", "expense", "#FFD666", "💸"),
-        ("Salary", "income", "#7696D6", "💰"),
-        ("Other Income", "income", "#6B7280", "📁"),
-    ]
-
+    """Create the default categories that are missing (see crud.DEFAULT_CATEGORIES)."""
+    from backend import crud
     print("\n📁 Creating default categories...")
-    for name, cat_type, color, icon in default_categories:
-        existing = db.query(Category).filter(Category.name == name).first()
-        if not existing:
-            category = Category(name=name, category_type=cat_type, color=color, icon=icon)
-            db.add(category)
-            print(f"  ✓ Created category: {icon} {name}")
-        else:
-            print(f"  ⊘ Category already exists: {name}")
-
-    db.commit()
+    added = crud.add_default_categories(db)
+    for category in added:
+        print(f"  ✓ Created category: {category.icon} {category.name}")
+    if not added:
+        print("  ⊘ All default categories already exist")
 
 
 def create_default_email_sources(db):
