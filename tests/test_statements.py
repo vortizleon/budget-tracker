@@ -31,6 +31,33 @@ def test_parses_two_accounts_in_one_pdf():
     assert all(s.brand == "AMERICAN EXPRESS" for s in sts)
 
 
+def test_bac_reads_each_purchase_line():
+    [st] = sp.parse_text(statement_text())
+    assert [(str(m.date), m.merchant, m.currency, m.amount, m.kind, m.card_last4) for m in st.movements] == [
+        ("2026-08-18", "SUPERMERCADO UNO SAN JOSE", "CRC", Decimal("1000.00"), "purchase", "1112"),
+        ("2026-08-21", "TIENDA DOS SAN JOSE", "CRC", Decimal("2500.00"), "purchase", "1112"),
+        ("2026-08-22", "DEVOLUCION TIENDA DOS", "CRC", Decimal("-200.00"), "purchase", "1112"),   # a refund
+        ("2026-08-22", "STREAMING SERVICE", "USD", Decimal("40.00"), "purchase", "1112"),
+    ]
+    assert st.status == "ok"
+
+
+def test_bac_upload_adds_purchases_once_and_skips_ones_the_app_has(client):
+    # From Gmail (or typed by hand): the supermarket purchase, alerted a day after the
+    # statement's date; and a same-amount purchase too far away to be the same one.
+    card = client.post("/api/cards", json={"name": "Test Amex", "last_four": "1112", "color": "#112233"}).json()
+    for day in ("2026-08-19", "2026-08-28"):
+        _tx(client, card["id"], date=day, amount="1000", commerce_name="SUPER UNO")
+    pdf = make_pdf(statement_text())
+    r = client.post("/api/statements/upload", files={"file": ("s.pdf", pdf, "application/pdf")})
+    assert r.status_code == 200, r.text
+    assert r.json()["transactions_added"] == 3
+    again = client.post("/api/statements/upload", files={"file": ("s.pdf", pdf, "application/pdf")}).json()
+    assert again["transactions_added"] == 0
+    names = sorted(t["commerce_name"] for t in client.get("/api/transactions", params={"limit": 50}).json()["transactions"])
+    assert names == ["DEVOLUCION TIENDA DOS", "STREAMING SERVICE", "SUPER UNO", "SUPER UNO", "TIENDA DOS SAN JOSE"]
+
+
 def test_purchase_total_mismatch_is_flagged_not_trusted():
     [st] = sp.parse_text(statement_text(purchases_crc="9,999.00"))
     assert st.status == "needs_review"
