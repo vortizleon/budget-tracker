@@ -2757,12 +2757,43 @@ const APEX_ES_LOCALE = {
     },
 };
 
+// ApexCharts loads with `async` (index.html), so the app doesn't wait for it to start.
+// Resolves once it's there; a chart asked for earlier just waits.
+let chartsLibrary = null;
+function whenChartsReady() {
+    if (window.ApexCharts) return Promise.resolve();
+    if (!chartsLibrary) {
+        chartsLibrary = new Promise((resolve, reject) => {
+            const script = document.getElementById('apexcharts-script');
+            script.addEventListener('load', resolve, { once: true });
+            script.addEventListener('error', reject, { once: true });
+        });
+    }
+    return chartsLibrary;
+}
+
+let chartRenderCount = 0;
+
 function renderChart(containerId, options) {
     // Charts don't replace themselves on repeat renders by default, so
     // without clearing the container first, switching tabs/filters stacks
     // a new chart on top of the old one every time.
     const el = document.querySelector(containerId);
     el.innerHTML = '';
+    // Only the latest request for this container draws (two quick renders while the
+    // library is still loading would otherwise stack two charts).
+    const ticket = String(++chartRenderCount);
+    el.dataset.chartTicket = ticket;
+    if (!window.ApexCharts) {
+        whenChartsReady().then(
+            () => { if (el.dataset.chartTicket === ticket) drawChart(el, options); },
+            () => console.error('Charts library failed to load'));
+        return;
+    }
+    drawChart(el, options);
+}
+
+function drawChart(el, options) {
 
     const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
     // English is ApexCharts' built-in locale; passing a `locales` list replaces the built-ins,

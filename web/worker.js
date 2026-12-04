@@ -7,7 +7,8 @@
 // libraries are replaced by stubs and its routes answer 403, as in a named profile.
 //
 // Versions: Pyodide 314.0.8 (Python 3.14, MPL-2.0) from jsDelivr. Python packages come
-// from py/manifest.json, written by web/build.py from requirements.txt.
+// from py/manifest.json, written by web/build.py from requirements.txt; their wheels and
+// the backend (py/backend.zip) are served by the site itself.
 import { loadPyodide } from "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs";
 
 const PYODIDE_URL = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
@@ -122,27 +123,47 @@ function persist() {
     return saving;
 }
 
+// Fetch relative to the site root. Downloads start before Python is up (see boot()).
+const fetchSite = (path, options) => fetch(new URL(path, ROOT), options).then((response) => {
+    if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+    return response;
+});
+
 async function boot() {
     const t0 = performance.now();
     progress("python");
+    // Everything the site itself serves downloads while Pyodide does, not after it:
+    // the manifest, the backend archive and the wheels (the build ships them, so PyPI is
+    // never asked to resolve anything). no-cache = revalidate, so a new deploy is picked up.
+    const manifestReady = fetchSite("py/manifest.json", { cache: "no-cache" }).then((r) => r.json());
+    const archiveReady = manifestReady.then((m) => fetchSite(m.archive, { cache: "no-cache" }).then((r) => r.arrayBuffer()));
+    const wheelsReady = manifestReady.then((m) => Promise.all(m.wheels.map(async (path) =>
+        [path.split("/").pop(), await (await fetchSite(path)).arrayBuffer()])));   // versioned names: normal caching
+    wheelsReady.catch(() => {});        // reported when awaited below
+    archiveReady.catch(() => {});
     py = await loadPyodide({ indexURL: PYODIDE_URL });
 
     progress("data");
     py.FS.mkdirTree("/data");
     py.FS.mount(py.FS.filesystems.IDBFS, {}, "/data");
-    await new Promise((resolve, reject) => py.FS.syncfs(true, (err) => (err ? reject(err) : resolve())));
+    const manifest = await manifestReady;
+    await Promise.all([
+        new Promise((resolve, reject) => py.FS.syncfs(true, (err) => (err ? reject(err) : resolve()))),
+        py.loadPackage(manifest.bundled),
+    ]);
 
     progress("packages");
-    const manifest = await (await fetch(new URL("py/manifest.json", ROOT), { cache: "no-cache" })).json();
-    await py.loadPackage(manifest.bundled);
-    await py.pyimport("micropip").install(manifest.packages);
+    const wheels = await wheelsReady;
+    if (wheels.length) {
+        py.FS.mkdirTree("/tmp/wheels");
+        for (const [name, bytes] of wheels) py.FS.writeFile(`/tmp/wheels/${name}`, new Uint8Array(bytes));
+        await py.pyimport("micropip").install(wheels.map(([name]) => `emfs:/tmp/wheels/${name}`));
+    } else {
+        await py.pyimport("micropip").install(manifest.packages);    // built with --no-wheels
+    }
 
     progress("app");
-    await Promise.all(manifest.files.map(async (file) => {
-        const text = await (await fetch(new URL(`py/${file}`, ROOT), { cache: "no-cache" })).text();
-        py.FS.mkdirTree("/app/" + file.split("/").slice(0, -1).join("/"));
-        py.FS.writeFile(`/app/${file}`, text);
-    }));
+    py.unpackArchive(await archiveReady, "zip", { extractDir: "/app" });
     // StaticFiles/Jinja2Templates in api.py want their folders to exist; the page itself
     // is served by GitHub Pages, not by the Python app.
     py.FS.mkdirTree("/app/frontend/static");
