@@ -22,6 +22,10 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 CREDENTIALS_NAME = "credentials.json"
 
+# A named profile (someone else's data, possibly shared over a tunnel) must never touch
+# the owner's Gmail login, which lives in this folder.
+GMAIL_DISABLED = bool(os.getenv("BUDGET_PROFILE", "").strip())
+
 
 def check_token_status(base_dir: Path = BASE_DIR) -> str:
     """Report whether Gmail will work without a login, never opening one.
@@ -29,6 +33,8 @@ def check_token_status(base_dir: Path = BASE_DIR) -> str:
     Returns "ok", "needs_login" (no token, or Google rejected the refresh) or
     "unknown" (couldn't reach Google - don't alarm the user over that).
     """
+    if GMAIL_DISABLED:
+        return "unknown"
     token_path = base_dir / "token.json"
     if not token_path.exists():
         return "needs_login"
@@ -128,6 +134,8 @@ class GmailClient:
             credentials_file: Path to OAuth credentials JSON
             token_file: Path to store/load access token
         """
+        if GMAIL_DISABLED:
+            raise RuntimeError("Gmail is disabled for profiles.")
         if credentials_file == CREDENTIALS_NAME:
             self.credentials_path = adopt_credentials() or BASE_DIR / credentials_file
         else:

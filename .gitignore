@@ -24,6 +24,7 @@ wheels/
 *.egg
 
 # Database
+profiles/
 *.db
 *.sqlite
 *.sqlite3
@@ -40,7 +41,7 @@ token.json.*
 token.pickle
 
 # Runtime
-.server.log*
+.server*.log*
 backups/
 
 # IDE
@@ -53,3 +54,12 @@ backups/
 # OS
 .DS_Store
 Thumbs.db
+
+# Card terms (rates/fees of your own cards)
+card_terms.toml
+*.card_terms.toml
+*.card_terms.toml.tmp
+card_terms.toml.tmp
+
+# Local-only Claude notes
+CLAUDE.local.md

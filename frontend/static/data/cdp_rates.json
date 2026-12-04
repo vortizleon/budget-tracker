@@ -1,0 +1,12 @@
+{
+  "_comment": "Gross yearly 12-month CDP rates (%) offered in Costa Rica, for the Analytics term-deposit calculator. Rates change every few weeks: update `crc`/`usd`, `as_of` and `source` from each institution's rate sheet. null = not published / not found.",
+  "updated": "2026-12-03",
+  "institutions": [
+    { "name": "Multimoney", "crc": 6.76, "usd": 4.41, "as_of": "2026-12", "source": "https://multimoney.com/cr/certificado-de-deposito-a-plazo" },
+    { "name": "Coopecaja", "crc": 5.45, "usd": 4.40, "as_of": "2026-09-28", "source": "https://www.coopecaja.fi.cr/inversiones", "note": "At maturity; monthly interest pays a bit less" },
+    { "name": "Banco de Costa Rica (BCR)", "crc": 5.40, "usd": 4.10, "as_of": "2026-11-29", "source": "https://finanzascr.com/calculadora-cdp" },
+    { "name": "Banco LAFISE", "crc": 5.29, "usd": null, "as_of": "2026", "source": "https://lafise.com/blcr/web-resources/docs/tarifarios/tarifario-banco-lafise.pdf" },
+    { "name": "BCT", "crc": 5.17, "usd": null, "as_of": "2026-06-15", "source": "https://finanzascr.com/calculadora-cdp" },
+    { "name": "Promerica", "crc": 4.30, "usd": null, "as_of": "2026", "source": "https://finanzascr.com/calculadora-cdp" }
+  ]
+}

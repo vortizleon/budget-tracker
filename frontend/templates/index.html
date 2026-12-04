@@ -16,6 +16,22 @@
             }
         })();
     </script>
+    <script>
+        // Demo filter: `finance-app demo` opens /?demo=nodebt, which hides the Debt section.
+        // Kept in sessionStorage so it lasts for that window only (a normal tab never has it),
+        // and ?demo=off clears it.
+        (function () {
+            try {
+                var asked = new URLSearchParams(location.search).get('demo');
+                if (asked === 'off') sessionStorage.removeItem('demo');
+                else if (asked) sessionStorage.setItem('demo', asked);
+                var demo = sessionStorage.getItem('demo');
+                if (demo) document.documentElement.setAttribute('data-demo', demo);
+            } catch (error) {
+                // sessionStorage unavailable - no filter.
+            }
+        })();
+    </script>
     <link rel="stylesheet" href="/static/css/main.css">
     <link rel="stylesheet" href="/static/css/components.css">
     <link rel="stylesheet" href="/static/css/cards.css">
@@ -25,13 +41,13 @@
         <!-- Sidebar Navigation -->
         <aside class="sidebar">
             <div class="sidebar-header">
-                <h1 class="app-title">Budget Tracker</h1>
+                <span class="app-logo" aria-hidden="true">₡</span>
                 <div class="sidebar-header-actions">
                     <button class="icon-btn theme-toggle-btn" id="theme-toggle" onclick="toggleTheme()" title="Toggle dark/light mode">
                         <svg id="theme-icon-moon" class="theme-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
                         <svg id="theme-icon-sun" class="theme-icon theme-icon-off" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
                     </button>
-                    <button class="icon-btn" id="privacy-toggle" onclick="togglePrivacyMode()" title="Hide/show amounts">👁️</button>
+                    <button class="icon-btn" id="privacy-toggle" onclick="togglePrivacyMode()" title="Hide/show amounts" aria-label="Hide/show amounts"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
                     <div class="lang-switch" role="group" aria-label="Language">
                         <button type="button" data-lang-btn="en" onclick="I18N.setLang('en')" title="English">EN</button>
                         <button type="button" data-lang-btn="es" onclick="I18N.setLang('es')" title="Español">ES</button>
@@ -40,30 +56,38 @@
             </div>
             <nav class="sidebar-nav">
                 <a href="/" data-view="dashboard" class="nav-link active">
+                    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
                     <span class="nav-text">Dashboard</span>
                 </a>
+                <div class="nav-group-label">Money</div>
                 <a href="/budgets" data-view="budgets" class="nav-link">
+                    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4z"/></svg>
                     <span class="nav-text">Budgets</span>
                 </a>
                 <a href="/transactions" data-view="transactions" class="nav-link">
+                    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M7 20l-3-3M7 20l3-3"/><path d="M17 20V4M17 4l-3 3M17 4l3 3"/></svg>
                     <span class="nav-text">Transactions</span>
                 </a>
+                <a href="/cards" data-view="cards" class="nav-link">
+                    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+                    <span class="nav-text">Cards</span>
+                </a>
                 <a href="/analytics" data-view="analytics" class="nav-link">
+                    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
                     <span class="nav-text">Analytics</span>
                 </a>
                 <a href="/forecast" data-view="forecast" class="nav-link">
+                    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
                     <span class="nav-text">Forecast</span>
                 </a>
+                <div class="nav-group-label">Setup</div>
                 <a href="/categories" data-view="categories" class="nav-link">
+                    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
                     <span class="nav-text">Categories</span>
                 </a>
-                <a href="/cards" data-view="cards" class="nav-link">
-                    <span class="nav-text">Cards</span>
-                </a>
-                <a href="/debt" data-view="debt" class="nav-link">
-                    <span class="nav-text">Debt</span>
-                </a>
+                <div class="nav-spacer"></div>
                 <a href="/settings" data-view="settings" class="nav-link">
+                    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
                     <span class="nav-text">Settings</span>
                 </a>
             </nav>
@@ -73,63 +97,113 @@
         <main class="main-content">
             <!-- View: Dashboard -->
             <div id="view-dashboard" class="view active">
-                <div class="view-header">
-                    <h2>Dashboard</h2>
-                    <button class="btn btn-primary" onclick="triggerSync()">
+                <section class="home-hero">
+                    <div>
+                        <p class="home-eyebrow" id="home-date"></p>
+                        <h2 class="home-title">What shall we do today?</h2>
+                        <p class="home-subtitle">Your money at a glance, and every tool one click away.</p>
+                    </div>
+                    <button class="btn btn-primary home-sync" onclick="triggerSync()">
                         <span>Sync Gmail</span>
                     </button>
-                </div>
+                </section>
 
-                <div class="dashboard-section">
-                    <h3>All Time <span class="section-caption" id="all-time-caption"></span></h3>
-                    <div class="summary-cards">
-                        <div class="summary-card">
-                            <div class="summary-label">Total Spent (CRC)</div>
-                            <div class="summary-value money-value" id="summary-spent-crc">₡0.00</div>
-                        </div>
-                        <div class="summary-card">
-                            <div class="summary-label">Total Spent (USD)</div>
-                            <div class="summary-value money-value" id="summary-spent-usd">$0.00</div>
-                        </div>
-                        <div class="summary-card">
-                            <div class="summary-label">Transactions</div>
-                            <div class="summary-value" id="summary-transactions">0</div>
-                        </div>
-                        <div class="summary-card">
-                            <div class="summary-label">Active Cards</div>
-                            <div class="summary-value" id="summary-cards">0</div>
-                        </div>
+                <section class="home-pulse" aria-label="This month">
+                    <div class="pulse-item pulse-main">
+                        <div class="pulse-label">Spent this month</div>
+                        <div class="pulse-value money-value" id="home-spent-crc">-</div>
+                        <div class="pulse-sub money-value" id="home-spent-usd"></div>
                     </div>
-                </div>
+                    <div class="pulse-item">
+                        <div class="pulse-label">Left to spend</div>
+                        <div class="pulse-value money-value" id="home-left">-</div>
+                        <div class="pulse-sub" id="home-left-sub"></div>
+                    </div>
+                    <div class="pulse-item">
+                        <div class="pulse-label">Month-end projection</div>
+                        <div class="pulse-value money-value" id="home-projected">-</div>
+                        <div class="pulse-sub" id="home-projected-sub"></div>
+                    </div>
+                </section>
 
-                <div class="dashboard-section">
-                    <h3>This Month <span class="section-caption" id="this-month-label"></span></h3>
-                    <div class="summary-cards">
-                        <div class="summary-card">
-                            <div class="summary-label">Spent (CRC)</div>
-                            <div class="summary-value money-value" id="this-month-crc">₡0.00</div>
-                        </div>
-                        <div class="summary-card">
-                            <div class="summary-label">Spent (USD)</div>
-                            <div class="summary-value money-value" id="this-month-usd">$0.00</div>
-                        </div>
-                        <div class="summary-card">
-                            <div class="summary-label">Needs a Category</div>
-                            <div class="summary-value" id="uncategorized-count">0</div>
-                        </div>
-                        <div class="summary-card">
-                            <div class="summary-label">Tracking Since</div>
-                            <div class="summary-value" id="oldest-date">-</div>
-                        </div>
-                    </div>
-                </div>
+                <div class="home-todo" id="home-todo" hidden></div>
 
-                <div class="dashboard-section">
-                    <h3>Recent Transactions</h3>
-                    <div id="recent-transactions" class="transactions-list">
-                        <p class="loading">Loading...</p>
+                <section class="home-import" aria-label="Upload a statement">
+                    <label id="home-statement-dropzone" class="import-drop"
+                           ondragover="event.preventDefault(); this.classList.add('dragover')"
+                           ondragleave="this.classList.remove('dragover')"
+                           ondrop="handleStatementDrop(event)">
+                        <input type="file" accept=".pdf,application/pdf" multiple
+                               onchange="handleStatementFiles(this.files, this)" hidden>
+                        <span class="import-drop-icon"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 12 15 15"/></svg></span>
+                        <span class="import-drop-text">
+                            <strong>Upload a bank statement</strong>
+                            <span>Drop the PDF here, or click to choose it - credit card or debit account. Brings in the purchases, and for cards also the balance, interest and due date.</span>
+                        </span>
+                        <span class="btn btn-primary import-drop-btn">Choose PDF</span>
+                    </label>
+                    <div class="import-support">
+                        <div class="import-support-row">
+                            <span class="import-support-label">Credit card</span>
+                            <span class="chip">BAC</span><span class="chip">Promerica</span><span class="chip">DAVIbank</span><span class="chip">BCR</span>
+                        </div>
+                        <div class="import-support-row">
+                            <span class="import-support-label">Debit / savings account</span>
+                            <span class="chip">BAC</span>
+                        </div>
+                        <p class="import-support-note">From a debit statement it adds purchases, SINPE and withdrawals. Card payments, transfers between your own accounts and income are left out, and nothing Gmail already brought in is added twice.</p>
                     </div>
-                </div>
+                </section>
+
+                <section>
+                    <h3 class="home-section-title">Tools</h3>
+                    <div class="home-grid">
+                        <a href="/budgets" class="home-tile home-tile-wide" data-go="budgets">
+                            <span class="home-tile-icon"><svg viewBox="0 0 24 24"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4z"/></svg></span>
+                            <span class="home-tile-title">Plan my month</span>
+                            <span class="home-tile-desc">Budgets per category, paychecks and what is left to spend.</span>
+                            <span class="home-tile-hint" id="hint-budgets"></span>
+                        </a>
+                        <a href="/forecast" class="home-tile" data-go="forecast">
+                            <span class="home-tile-icon"><svg viewBox="0 0 24 24"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg></span>
+                            <span class="home-tile-title">See where the month ends</span>
+                            <span class="home-tile-desc">Projection per category at the current pace.</span>
+                            <span class="home-tile-hint" id="hint-forecast"></span>
+                        </a>
+                        <a href="/analytics" class="home-tile" data-go="analytics">
+                            <span class="home-tile-icon"><svg viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg></span>
+                            <span class="home-tile-title">Understand my spending</span>
+                            <span class="home-tile-desc">Charts by category, merchant and card over any range.</span>
+                        </a>
+                        <a href="/transactions" class="home-tile" data-go="transactions">
+                            <span class="home-tile-icon"><svg viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg></span>
+                            <span class="home-tile-title">Review transactions</span>
+                            <span class="home-tile-desc">Search, filter, recategorize or exclude movements.</span>
+                            <span class="home-tile-hint" id="hint-transactions"></span>
+                        </a>
+                        <a href="/debt" class="home-tile home-tile-debt" data-go="debt">
+                            <span class="home-tile-icon"><svg viewBox="0 0 24 24"><path d="M12 2v20"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span>
+                            <span class="home-tile-title">Pay off my cards</span>
+                            <span class="home-tile-desc">Payoff plans, interest cost and statement balances.</span>
+                        </a>
+                        <a href="/cards" class="home-tile" data-go="cards">
+                            <span class="home-tile-icon"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg></span>
+                            <span class="home-tile-title">My cards</span>
+                            <span class="home-tile-desc">Spending and limits for each card.</span>
+                            <span class="home-tile-hint" id="hint-cards"></span>
+                        </a>
+                        <a href="/categories" class="home-tile" data-go="categories">
+                            <span class="home-tile-icon"><svg viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg></span>
+                            <span class="home-tile-title">Organize categories</span>
+                            <span class="home-tile-desc">Categories and automatic rules by merchant.</span>
+                        </a>
+                        <a href="/settings" class="home-tile" data-go="settings">
+                            <span class="home-tile-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
+                            <span class="home-tile-title">Settings</span>
+                            <span class="home-tile-desc">Gmail connection, bank senders and upkeep.</span>
+                        </a>
+                    </div>
+                </section>
             </div>
 
             <!-- View: Budgets -->
@@ -137,12 +211,18 @@
                 <div class="view-header">
                     <h2>Budgets</h2>
                     <div class="view-header-actions">
+                        <div class="segmented" id="budget-mode" role="group" aria-label="Count card purchases">
+                            <button type="button" data-mode="month" onclick="saveCardsByCycle(false)">By month</button>
+                            <button type="button" data-mode="cycle" onclick="saveCardsByCycle(true)">By card cycle</button>
+                        </div>
                         <input type="month" id="budget-month" class="input budget-month-input" onchange="loadBudgets()">
                         <button class="btn btn-primary" onclick="showIncomeModal()">
-                            <span>+ Add Payment</span>
+                            <span>+ Add Income</span>
                         </button>
                     </div>
                 </div>
+
+                <p class="budget-window" id="budget-window"></p>
 
                 <div class="budget-overview">
                     <div class="settings-section">
@@ -161,10 +241,11 @@
                 <div class="settings-section">
                     <h3>Income <span class="section-caption" id="budget-income-caption"></span></h3>
                     <div id="income-entries-list"></div>
+                    <div id="pending-income-list" class="pending-income" hidden></div>
                     <div class="budget-settings-row">
                         <div class="form-group">
                             <label>Expected Monthly Income (₡)</label>
-                            <input type="number" id="budget-expected-income" class="input money-value" min="0" step="1000" placeholder="e.g. 1500000">
+                            <input type="text" inputmode="decimal" autocomplete="off" data-money id="budget-expected-income" class="input money-value" min="0" step="1000" placeholder="e.g. 1500000">
                         </div>
                         <div class="form-group">
                             <label>USD → CRC Rate</label>
@@ -172,7 +253,7 @@
                         </div>
                         <button class="btn btn-secondary" onclick="saveBudgetSettings()">Save</button>
                     </div>
-                    <p class="field-hint">Budgets are calculated from your expected income, so they don't shrink while you're waiting for your second payment. If you log more than expected (e.g. a bonus), the extra is included. USD purchases and payments are converted at this rate.</p>
+                    <p class="field-hint">Budgets are a % of your expected (regular) income, so they don't shrink while you're waiting for your second payment. Income above it (aguinaldo, stocks...) is extra: it pays card debt first, and the rest stays in what is left to spend. USD purchases and payments are converted at this rate.</p>
                 </div>
 
                 <div class="settings-section">
@@ -181,7 +262,7 @@
                         <button class="btn btn-secondary btn-sm" onclick="resetBudgetsToSuggested()">Reset to Suggested</button>
                     </div>
                     <p class="field-hint">Type a % or a ₡ amount - the app fills in the other. A highlighted field is the one you set: a % budget grows or shrinks with your income, and a ₡ amount stays fixed (good for rent).
-                        To make room for card debt, every budget without a 🔒 shrinks by the same % (shown in orange); 🔒 budgets are never reduced.</p>
+                        To make room for card debt (the old balances in "Left to Spend" - paid this month, or from the payoff plan), every budget without a 🔒 shrinks by the same % (shown in orange); 🔒 budgets are never reduced.</p>
                     <div id="budget-lines" class="budget-lines">
                         <p class="loading">Loading...</p>
                     </div>
@@ -200,6 +281,13 @@
                         <span>+ Add Card</span>
                     </button>
                 </div>
+                <nav class="view-tabs" aria-label="Cards">
+                        <a href="/cards" data-go="cards" class="view-tab active">My cards</a>
+                        <a href="/debt" data-go="debt" class="view-tab view-tab-debt">Payments &amp; plan</a>
+                        <a href="/installments" data-go="installments" class="view-tab">Tasa Cero</a>
+                    </nav>
+
+                <section id="cards-due" class="cards-due" hidden></section>
 
                 <div id="cards-grid" class="cards-grid">
                     <p class="loading">Loading cards...</p>
@@ -209,66 +297,142 @@
             <!-- View: Debt -->
             <div id="view-debt" class="view">
                 <div class="view-header">
-                    <h2>Debt</h2>
+                    <h2>Your Cards</h2>
                 </div>
+                <nav class="view-tabs" aria-label="Cards">
+                        <a href="/cards" data-go="cards" class="view-tab">My cards</a>
+                        <a href="/debt" data-go="debt" class="view-tab view-tab-debt active">Payments &amp; plan</a>
+                        <a href="/installments" data-go="installments" class="view-tab">Tasa Cero</a>
+                    </nav>
 
-                <div id="debt-positions"></div>
+                <section class="dsec">
+                    <div id="debt-summary" class="dpanel dsummary"></div>
+                </section>
 
-                <div class="settings-section">
-                    <h3>Card Debt This Month</h3>
-                    <div id="budget-debt-list"></div>
-                </div>
-
-                <div class="settings-section" id="debt-payments-section">
-                    <h3>Report a payment</h3>
-                    <p class="field-hint">Paid a card from your bank's app? Log it here and everything updates: what you still owe, whether this month's payment is covered, your debt total and the payoff plan. Colones pay the colones balance and dollars pay the dollar balance.</p>
-                    <form id="payment-form" class="payment-form" onsubmit="submitPayment(event)">
-                        <div class="form-group">
-                            <label>Card</label>
-                            <select id="payment-card" class="input" required></select>
+                <section class="dsec">
+                    <header class="dsec-head">
+                        <h3>Your cards</h3>
+                        <div class="dsec-actions">
+                            <button type="button" class="link-btn" onclick="toggleAllDebtCards(true)">Expand all</button>
+                            <button type="button" class="link-btn" onclick="toggleAllDebtCards(false)">Collapse all</button>
                         </div>
-                        <div class="form-group">
-                            <label>Amount</label>
-                            <input type="number" id="payment-amount" class="input money-value" min="0.01" step="0.01" required>
+                    </header>
+                    <div id="debt-positions" class="dpanel dlist"></div>
+                </section>
+
+                <section class="dsec" id="debt-payments-section">
+                    <header class="dsec-head">
+                        <h3>Payments</h3>
+                        <div class="dsec-actions">
+                            <button type="button" class="btn btn-primary btn-sm" id="payment-form-toggle" onclick="togglePaymentForm()">+ Report a payment</button>
                         </div>
-                        <div class="form-group">
-                            <label>Currency</label>
-                            <select id="payment-currency" class="input">
-                                <option value="CRC">CRC</option>
-                                <option value="USD">USD</option>
+                    </header>
+                    <div class="dpanel">
+                        <div id="payment-form-wrap" class="dform" hidden>
+                            <p class="field-hint">Paid a card from your bank's app? Log it here and everything updates: what you still owe, whether this month's payment is covered, your debt total and the payoff plan. Colones pay the colones balance and dollars pay the dollar balance.</p>
+                            <form id="payment-form" class="payment-form" onsubmit="submitPayment(event)">
+                                <div class="form-group">
+                                    <label>Card</label>
+                                    <select id="payment-card" class="input" required></select>
+                                </div>
+                                <div class="form-group">
+                                    <label>Amount</label>
+                                    <input type="text" inputmode="decimal" autocomplete="off" data-money id="payment-amount" class="input money-value" min="0.01" step="0.01" required>
+                                </div>
+                                <div class="form-group">
+                                    <label>Currency</label>
+                                    <select id="payment-currency" class="input">
+                                        <option value="CRC">CRC</option>
+                                        <option value="USD">USD</option>
+                                    </select>
+                                </div>
+                                <div class="form-group">
+                                    <label>Date</label>
+                                    <input type="date" id="payment-date" class="input" required>
+                                </div>
+                                <div class="form-group">
+                                    <label>Note (optional)</label>
+                                    <input type="text" id="payment-notes" class="input" maxlength="200">
+                                </div>
+                                <button type="submit" class="btn btn-primary" id="payment-submit">Log payment</button>
+                            </form>
+                        </div>
+
+                        <div class="dtoolbar">
+                            <select id="pay-card-filter" class="input dselect" onchange="setPaymentFilter({ card: this.value === 'all' ? 'all' : Number(this.value) })" aria-label="Card"></select>
+                            <div class="segmented dseg" id="pay-currency-filter" role="group" aria-label="Currency">
+                                <button type="button" data-cur="all" class="active" onclick="setPaymentFilter({ currency: 'all' })">All</button>
+                                <button type="button" data-cur="CRC" onclick="setPaymentFilter({ currency: 'CRC' })">Colones</button>
+                                <button type="button" data-cur="USD" onclick="setPaymentFilter({ currency: 'USD' })">Dollars</button>
+                            </div>
+                            <select id="pay-period-filter" class="input dselect" onchange="setPaymentFilter({ period: this.value })" aria-label="Period">
+                                <option value="all">All time</option>
+                                <option value="month">This month</option>
+                                <option value="90">Last 90 days</option>
+                                <option value="year">This year</option>
                             </select>
                         </div>
-                        <div class="form-group">
-                            <label>Date</label>
-                            <input type="date" id="payment-date" class="input" required>
-                        </div>
-                        <div class="form-group">
-                            <label>Note (optional)</label>
-                            <input type="text" id="payment-notes" class="input" maxlength="200">
-                        </div>
-                        <button type="submit" class="btn btn-primary" id="payment-submit">Log payment</button>
-                    </form>
-                    <div id="payments-list"></div>
-                </div>
-
-                <div id="debt-cost"></div>
-
-                <div class="settings-section" id="statement-history-section" style="display: none;">
-                    <h3>Statement history</h3>
-                    <p class="field-hint">What each monthly statement showed. The goal is for interest and insurance to shrink.</p>
-                    <div id="statement-history"></div>
-                </div>
-
-                <div class="settings-section">
-                    <h3>Export for financial advice</h3>
-                    <p class="field-hint">Download everything in one file - income, what each card owes and costs, the statement history, Tasa Cero plans, budgets and spending - to share with an advisor or an AI assistant. It has no account numbers, card numbers or names, and no individual purchases unless you tick the box. It still shows your balances and income, so only share it with someone you trust.</p>
-                    <label class="export-option"><input type="checkbox" id="export-transactions"> <span>Include my transactions from the last 90 days (merchant names and amounts)</span></label>
-                    <div class="export-buttons">
-                        <button class="btn btn-primary" onclick="copySnapshot()">Copy to clipboard</button>
-                        <button class="btn btn-secondary" onclick="downloadSnapshot('md')">Download (text)</button>
-                        <button class="btn btn-secondary" onclick="downloadSnapshot('json')">Download (JSON)</button>
+                        <div id="payments-summary"></div>
+                        <div id="payments-list"></div>
                     </div>
+                </section>
+
+                <section class="dsec" id="debt-cost-section">
+                    <header class="dsec-head"><h3>What carrying a balance costs</h3></header>
+                    <div id="debt-cost" class="dpanel"></div>
+                </section>
+
+                <section class="dsec" id="debt-sim-section" hidden>
+                    <header class="dsec-head"><h3>Move purchases to installments?</h3></header>
+                    <div class="dpanel">
+                        <p class="field-hint dlead">Compare paying the next statement in full with moving some purchases to 0% installments for a fee (e.g. a "traslado" with a 12% commission). Pick the purchases to move.</p>
+                        <div class="dtoolbar">
+                            <select id="sim-card" class="input dselect" onchange="loadInstallmentSim()" aria-label="Card"></select>
+                            <label class="dinline">Fee <input type="number" id="sim-fee" class="input dnum" min="0" max="100" step="0.5" value="12" oninput="renderInstallmentSim()"> %</label>
+                            <label class="dinline">Months <input type="number" id="sim-months" class="input dnum" min="1" max="60" step="1" value="12" oninput="renderInstallmentSim()"></label>
+                        </div>
+                        <div id="sim-purchases"></div>
+                        <div id="sim-result"></div>
+                    </div>
+                </section>
+
+                <section class="dsec" id="statement-history-section" style="display: none;">
+                    <header class="dsec-head">
+                        <h3>Statement history</h3>
+                    </header>
+                    <div class="dpanel">
+                        <p class="field-hint dlead">What each monthly statement showed. The goal is for interest and insurance to shrink.</p>
+                        <div id="statement-history"></div>
+                    </div>
+                </section>
+
+                <section class="dsec">
+                    <header class="dsec-head"><h3>Export for financial advice</h3></header>
+                    <div class="dpanel">
+                        <p class="field-hint dlead">Download everything in one file - income, what each card owes and costs, the statement history, Tasa Cero plans, budgets and spending - to share with an advisor or an AI assistant. It has no account numbers, card numbers or names, and no individual purchases unless you tick the box. It still shows your balances and income, so only share it with someone you trust.</p>
+                        <label class="export-option"><input type="checkbox" id="export-transactions"> <span>Include my transactions from the last 90 days (merchant names and amounts)</span></label>
+                        <div class="export-buttons">
+                            <button class="btn btn-primary" onclick="copySnapshot()">Copy to clipboard</button>
+                            <button class="btn btn-secondary" onclick="downloadSnapshot('md')">Download (text)</button>
+                            <button class="btn btn-secondary" onclick="downloadSnapshot('json')">Download (JSON)</button>
+                        </div>
+                    </div>
+                </section>
+            </div>
+
+            <!-- View: Tasa Cero (a tab of Cards) -->
+            <div id="view-installments" class="view">
+                <div class="view-header">
+                    <h2>Your Cards</h2>
+                    <button class="btn btn-primary" onclick="showInstallmentPlanModal()">+ Tasa Cero</button>
                 </div>
+                <nav class="view-tabs" aria-label="Cards">
+                    <a href="/cards" data-go="cards" class="view-tab">My cards</a>
+                    <a href="/debt" data-go="debt" class="view-tab view-tab-debt">Payments &amp; plan</a>
+                    <a href="/installments" data-go="installments" class="view-tab active">Tasa Cero</a>
+                </nav>
+                <section id="installments-summary" class="tc-summary"></section>
+                <section id="installments-list" class="tc-list"></section>
             </div>
 
             <!-- View: Transactions -->
@@ -276,55 +440,85 @@
                 <div class="view-header">
                     <h2>Transactions</h2>
                     <div class="view-header-actions">
-                        <button class="btn btn-primary" onclick="showAddTransactionModal()">
-                            <span>+ Add Transaction</span>
-                        </button>
-                        <div class="segmented" role="group" aria-label="Which transactions to show">
-                            <button id="tx-scope-today" class="active" onclick="setTransactionsScope(false)" title="Hide future-dated transactions, like upcoming Tasa Cero cuotas">Until Today</button>
-                            <button id="tx-scope-all" onclick="setTransactionsScope(true)" title="Include upcoming transactions">All (incl. Upcoming)</button>
-                        </div>
-                        <button class="btn btn-secondary" onclick="showInstallmentPlanModal()">
+                        <button class="btn btn-secondary" data-tx-only="spending" onclick="showInstallmentPlanModal()">
                             <span>+ Tasa Cero</span>
                         </button>
-                        <button class="btn btn-secondary" onclick="showFilters()">
-                            <span>Filters</span>
+                        <button class="btn btn-primary" id="tx-add-btn" onclick="addForCurrentTab()">
+                            <span data-tx-only="spending">+ Add Expense</span>
+                            <span data-tx-only="payments">+ Log Card Payment</span>
+                            <span data-tx-only="income">+ Add Income</span>
+                            <span data-tx-only="recurring">+ Add Recurring Payment</span>
+                            <span data-tx-only="all">+ Add Transaction</span>
                         </button>
                     </div>
                 </div>
 
-                <div id="transaction-filters" class="filters-panel" style="display: none;">
-                    <div class="filter-group">
-                        <label>Date Range</label>
-                        <input type="date" id="filter-start-date" class="input">
-                        <input type="date" id="filter-end-date" class="input">
-                    </div>
-                    <div class="filter-group">
-                        <label>Search</label>
-                        <input type="text" id="filter-search" class="input" placeholder="Search merchant...">
-                    </div>
-                    <div class="filter-group">
-                        <label>Currency</label>
-                        <select id="filter-currency" class="input">
+                <div class="tx-tabs" role="tablist" aria-label="Kind of movement">
+                    <button type="button" role="tab" data-tx-tab="spending" onclick="setTransactionsTab('spending')">Spending</button>
+                    <button type="button" role="tab" data-tx-tab="payments" onclick="setTransactionsTab('payments')">Card Payments</button>
+                    <button type="button" role="tab" data-tx-tab="income" onclick="setTransactionsTab('income')">Income</button>
+                    <button type="button" role="tab" data-tx-tab="recurring" onclick="setTransactionsTab('recurring')">Recurring</button>
+                    <button type="button" role="tab" data-tx-tab="all" onclick="setTransactionsTab('all')">All</button>
+                </div>
+                <p class="tx-tab-hint" data-tx-only="spending">Purchases and charges. They count toward budgets, analytics and the forecast.</p>
+                <p class="tx-tab-hint" data-tx-only="payments">Money sent to the cards and points redeemed as credit. They lower card debt and are not spending, so they have no category.</p>
+                <p class="tx-tab-hint" data-tx-only="income">Paychecks, bonuses and other money received. They set each month's budget.</p>
+                <p class="tx-tab-hint" data-tx-only="recurring">What you pay every month - subscriptions, phone, rent, insurance. Track them here; below are the ones that repeat in your transactions.</p>
+                <p class="tx-tab-hint" data-tx-only="all">Every card movement: purchases, card payments and redemptions. Income is in its own tab.</p>
+
+                <div class="tx-toolbar" data-tx-hide="income recurring">
+                    <label class="tx-search">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                        <input type="search" id="filter-search" placeholder="Search by merchant..." aria-label="Search" oninput="onTransactionSearchInput()">
+                    </label>
+                    <div class="tx-filters">
+                        <select id="filter-category" class="input" data-tx-hide="payments" aria-label="Category" onchange="applyFilters()">
                             <option value="">All</option>
+                        </select>
+                        <select id="filter-card" class="input" aria-label="Card" onchange="applyFilters()">
+                            <option value="">All</option>
+                        </select>
+                        <select id="filter-currency" class="input" aria-label="Currency" onchange="applyFilters()">
+                            <option value="">CRC + USD</option>
                             <option value="CRC">CRC</option>
                             <option value="USD">USD</option>
                         </select>
-                    </div>
-                    <div class="filter-group">
-                        <label>Category</label>
-                        <select id="filter-category" class="input">
-                            <option value="">All</option>
-                        </select>
-                    </div>
-                    <div class="filter-group">
-                        <label>Card</label>
-                        <select id="filter-card" class="input">
-                            <option value="">All</option>
-                        </select>
-                    </div>
-                    <div class="filter-actions">
-                        <button class="btn btn-primary" onclick="applyFilters()">Apply</button>
-                        <button class="btn btn-secondary" onclick="clearFilters()">Clear</button>
+                        <div class="tx-period" id="tx-period">
+                            <button type="button" class="tx-period-step" id="tx-period-prev" onclick="stepTxPeriod(-1)" aria-label="Previous month" hidden>‹</button>
+                            <button type="button" class="input tx-period-btn" id="tx-period-btn" aria-haspopup="dialog" aria-expanded="false" onclick="toggleTxPeriod()">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></svg>
+                                <span id="tx-period-label">All time</span>
+                            </button>
+                            <button type="button" class="tx-period-step" id="tx-period-next" onclick="stepTxPeriod(1)" aria-label="Next month" hidden>›</button>
+                            <div class="tx-period-pop" id="tx-period-pop" role="dialog" aria-label="Period" hidden>
+                                <div class="tx-period-presets">
+                                    <button type="button" data-preset="all" onclick="setTxPeriod({ mode: 'all' })">All time</button>
+                                    <button type="button" data-preset="this-month" onclick="setTxPeriod({ mode: 'preset', preset: 'this-month' })">This month</button>
+                                    <button type="button" data-preset="card-cycle" onclick="setTxPeriod({ mode: 'preset', preset: 'card-cycle' })">Card cycle</button>
+                                    <button type="button" data-preset="last-month" onclick="setTxPeriod({ mode: 'preset', preset: 'last-month' })">Last month</button>
+                                    <button type="button" data-preset="30d" onclick="setTxPeriod({ mode: 'preset', preset: '30d' })">Last 30 days</button>
+                                    <button type="button" data-preset="this-year" onclick="setTxPeriod({ mode: 'preset', preset: 'this-year' })">This year</button>
+                                </div>
+                                <div class="tx-period-months">
+                                    <div class="tx-period-year">
+                                        <button type="button" onclick="stepTxPeriodYear(-1)" aria-label="Previous year">‹</button>
+                                        <strong id="tx-period-year">2026</strong>
+                                        <button type="button" onclick="stepTxPeriodYear(1)" aria-label="Next year">›</button>
+                                    </div>
+                                    <div class="tx-period-grid" id="tx-period-grid"></div>
+                                </div>
+                                <div class="tx-period-range">
+                                    <label>From <input type="date" id="filter-start-date" class="input" aria-label="Start Date"></label>
+                                    <label>To <input type="date" id="filter-end-date" class="input" aria-label="End Date"></label>
+                                    <button type="button" class="btn btn-primary btn-sm" onclick="applyTxRange()">Apply</button>
+                                </div>
+                            </div>
+                        </div>
+                        <label class="tx-check" title="Include future-dated transactions, like upcoming Tasa Cero cuotas">
+                            <input type="checkbox" id="tx-include-upcoming" onchange="setTransactionsScope(this.checked)">
+                            <span>Include upcoming</span>
+                        </label>
+                        <button type="button" class="link-btn" id="tx-clear-filters" onclick="clearFilters()" hidden>Clear filters</button>
                     </div>
                 </div>
 
@@ -339,195 +533,463 @@
 
             <!-- View: Analytics -->
             <div id="view-analytics" class="view">
-                <div class="view-header">
-                    <h2>Analytics</h2>
-                </div>
-
-
-                <div class="filters-panel">
-                    <div class="filter-group">
-                        <label>Quick Range</label>
-                        <div class="preset-buttons">
-                            <button type="button" class="btn btn-secondary" onclick="setAnalyticsPreset('month')">This Month</button>
-                            <button type="button" class="btn btn-secondary" onclick="setAnalyticsPreset('30d')">Last 30 Days</button>
-                            <button type="button" class="btn btn-secondary" onclick="setAnalyticsPreset('3m')">Last 3 Months</button>
-                            <button type="button" class="btn btn-secondary" onclick="setAnalyticsPreset('all')">All Time</button>
+                <div class="view-header an-header">
+                    <div>
+                        <h2>Analytics</h2>
+                        <p class="an-range-label" id="an-range-label"></p>
+                    </div>
+                    <div class="an-controls">
+                        <div class="segmented" role="group" aria-label="Range">
+                            <button type="button" data-preset="month" onclick="setAnalyticsPreset('month')">This Month</button>
+                            <button type="button" data-preset="30d" onclick="setAnalyticsPreset('30d')">30 Days</button>
+                            <button type="button" data-preset="3m" onclick="setAnalyticsPreset('3m')">3 Months</button>
+                            <button type="button" data-preset="6m" onclick="setAnalyticsPreset('6m')">6 Months</button>
+                            <button type="button" data-preset="all" onclick="setAnalyticsPreset('all')">All</button>
                         </div>
-                    </div>
-                    <div class="filter-group">
-                        <label>Start Date</label>
-                        <input type="date" id="analytics-start-date" class="input">
-                    </div>
-                    <div class="filter-group">
-                        <label>End Date</label>
-                        <input type="date" id="analytics-end-date" class="input">
-                    </div>
-                    <div class="filter-actions">
-                        <button class="btn btn-primary" onclick="applyAnalyticsFilters()">Apply</button>
-                        <button class="btn btn-secondary" onclick="clearAnalyticsFilters()">Reset</button>
+                        <div class="an-custom-range">
+                            <input type="date" id="analytics-start-date" class="input" aria-label="Start Date" onchange="applyAnalyticsFilters()">
+                            <span>→</span>
+                            <input type="date" id="analytics-end-date" class="input" aria-label="End Date" onchange="applyAnalyticsFilters()">
+                        </div>
+                        <button type="button" class="btn btn-secondary an-rate-chip" onclick="toggleAnalyticsSettings()" aria-expanded="false" id="an-settings-btn">
+                            <span id="an-rate-chip"></span> · <span>Adjust</span>
+                        </button>
                     </div>
                 </div>
 
-                <div class="charts-grid">
-                    <div class="chart-card">
-                        <h3>Spending by Day</h3>
-                        <div id="chart-daily-spending"></div>
+                <!-- Settings: today's dollar rate + the thresholds behind the habit cards -->
+                <section class="an-card an-settings" id="an-settings" hidden>
+                    <div class="an-settings-grid">
+                        <label>Today's dollar rate (₡ per US$1)
+                            <span class="an-inline">
+                                <input type="number" id="an-usd-rate" class="input" min="1" step="0.01">
+                                <button type="button" class="btn btn-primary" onclick="saveAnalyticsRate()">Save</button>
+                            </span>
+                            <small>Converts USD to colones here, in Budgets and in Cards. Check the BCCR sell rate or the bank's.</small>
+                        </label>
+                        <label>Small purchase: under (₡)
+                            <input type="text" inputmode="decimal" autocomplete="off" data-money id="pref-small" class="input" min="500" step="500">
+                            <small>Counted in "Small purchases".</small>
+                        </label>
+                        <label>Frequent place: at least (visits)
+                            <input type="number" id="pref-frequent" class="input" min="2" max="50" step="1">
+                            <small>In the selected range.</small>
+                        </label>
+                        <label>Recurring: in at least (months out of the last 6)
+                            <input type="number" id="pref-rec-months" class="input" min="2" max="6" step="1">
+                        </label>
+                        <label>Recurring: amounts vary at most (%)
+                            <input type="number" id="pref-rec-variation" class="input" min="5" max="100" step="5">
+                            <small>Higher catches habits too (like the supermarket), lower only fixed charges.</small>
+                        </label>
                     </div>
-                    <div class="chart-card">
-                        <h3>Monthly Trends (last 6 months)</h3>
-                        <div id="chart-monthly-trends"></div>
+                    <div class="an-settings-foot">
+                        <span id="an-hidden-recurring"></span>
+                        <span class="an-settings-actions">
+                            <button type="button" class="link-btn" onclick="resetAnalyticsPrefs()">Reset to defaults</button>
+                            <button type="button" class="btn btn-primary" onclick="applyAnalyticsPrefs()">Apply</button>
+                        </span>
                     </div>
-                    <div class="chart-card">
-                        <h3>Spending by Category (CRC)</h3>
-                        <div id="chart-category-pie-crc"></div>
-                    </div>
-                    <div class="chart-card">
-                        <h3>Spending by Category (USD)</h3>
-                        <div id="chart-category-pie-usd"></div>
-                    </div>
-                    <div class="chart-card">
-                        <h3>Top Merchants (CRC)</h3>
-                        <div id="chart-top-merchants-crc"></div>
-                    </div>
-                    <div class="chart-card">
-                        <h3>Top Merchants (USD)</h3>
-                        <div id="chart-top-merchants-usd"></div>
-                    </div>
-                    <div class="chart-card">
-                        <h3>Spending by Card</h3>
-                        <div id="chart-spending-by-card"></div>
-                    </div>
+                </section>
+
+                <!-- 1. Overview -->
+                <section class="an-kpis" id="an-kpis"></section>
+
+                <section class="an-card">
+                    <h3 data-help="cashflow">Income vs spending</h3>
+                    <p class="an-lede" id="an-cashflow-lede"></p>
+                    <div id="chart-cashflow" class="an-chart"></div>
+                    <p class="an-footnote" id="an-cashflow-note"></p>
+                </section>
+
+                <!-- 2. Where it goes (what to act on) -->
+                <h3 class="an-section-title">Where the money goes</h3>
+                <div class="an-grid">
+                    <section class="an-card">
+                        <h3 data-help="categories">Categories</h3>
+                        <p class="an-lede" id="an-categories-lede"></p>
+                        <div id="an-categories" class="an-bars"></div>
+                    </section>
+                    <section class="an-card">
+                        <h3 data-help="recurring">Recurring charges</h3>
+                        <p class="an-lede" id="an-recurring-lede"></p>
+                        <div id="an-recurring" class="an-list"></div>
+                    </section>
                 </div>
 
+                <!-- 3. Habits (why) -->
+                <h3 class="an-section-title">Habits</h3>
+                <div class="an-grid">
+                    <section class="an-card">
+                        <h3 data-help="small">Small purchases</h3>
+                        <div id="an-small"></div>
+                    </section>
+                    <section class="an-card">
+                        <h3 data-help="frequent">Frequent places</h3>
+                        <p class="an-lede" id="an-frequent-lede"></p>
+                        <div id="an-frequent" class="an-list"></div>
+                    </section>
+                    <section class="an-card">
+                        <h3 data-help="weekday">When do I spend?</h3>
+                        <p class="an-lede" id="an-weekday-lede"></p>
+                        <div id="chart-weekday" class="an-chart"></div>
+                    </section>
+                    <section class="an-card">
+                        <h3 data-help="largest">Biggest purchases</h3>
+                        <div id="an-largest" class="an-list"></div>
+                    </section>
+                </div>
+
+                <!-- 4. Detail per currency -->
+                <h3 class="an-section-title">By currency</h3>
+                <section class="an-card">
+                    <h3 data-help="monthly">Spending per month</h3>
+                    <p class="an-lede">Colones on the left scale, dollars on the right.</p>
+                    <div id="chart-month-currency" class="an-chart"></div>
+                </section>
+                <div class="an-currency-bar">
+                    <span>Show in</span>
+                    <div class="segmented" role="group" aria-label="Currency">
+                        <button type="button" data-cur="CRC" onclick="setAnalyticsCurrency('CRC')">₡ CRC</button>
+                        <button type="button" data-cur="USD" onclick="setAnalyticsCurrency('USD')">$ USD</button>
+                    </div>
+                </div>
+                <div class="an-grid">
+                    <section class="an-card">
+                        <h3>Spending by category</h3>
+                        <div id="chart-cur-category" class="an-chart"></div>
+                    </section>
+                    <section class="an-card">
+                        <h3>Top merchants</h3>
+                        <div id="chart-cur-merchants" class="an-chart"></div>
+                    </section>
+                    <section class="an-card">
+                        <h3>Spending by day</h3>
+                        <div id="chart-cur-daily" class="an-chart"></div>
+                    </section>
+                    <section class="an-card">
+                        <h3 data-help="cards">Spending by card</h3>
+                        <div id="chart-cur-cards" class="an-chart"></div>
+                    </section>
+                </div>
+
+                <!-- 5. What to do with it -->
+                <h3 class="an-section-title">From saving to investing</h3>
+                <section class="an-card an-plan">
+                    <h3 data-help="plan" class="an-plan-title">The plan, in order</h3>
+                    <ol class="an-steps" id="an-steps"></ol>
+                </section>
+
+                <section class="an-card an-calc">
+                    <div class="tx-tabs an-calc-tabs" role="tablist" aria-label="Calculators">
+                        <button type="button" role="tab" data-calc="cdp" onclick="setCalculator('cdp')">Term deposit (CDP)</button>
+                        <button type="button" role="tab" data-calc="debt" onclick="setCalculator('debt')">Pay off a debt</button>
+                        <button type="button" role="tab" data-calc="goal" onclick="setCalculator('goal')">Savings goal</button>
+                        <button type="button" role="tab" data-calc="invest" onclick="setCalculator('invest')">Invest monthly</button>
+                        <button type="button" role="tab" data-calc="fx" onclick="setCalculator('fx')">Convert ₡ / $</button>
+                    </div>
+
+                    <div class="an-calc-panel" data-calc-panel="cdp">
+                        <p class="an-lede">What a fixed-term deposit pays: per month, per year and at the end. Rates are gross yearly; the 15% tax on interest is taken off. Use your bank's current rates - they change often.</p>
+                        <div class="an-calc-inputs">
+                            <label>Amount
+                                <input type="text" inputmode="decimal" autocomplete="off" data-money id="cdp-amount" class="input" oninput="renderCdpCalc()">
+                            </label>
+                            <label>Currency
+                                <select id="cdp-currency" class="input" onchange="onCdpCurrencyChange()">
+                                    <option value="CRC">Colones</option>
+                                    <option value="USD">Dollars</option>
+                                </select>
+                            </label>
+                            <label>Institution
+                                <select id="cdp-institution" class="input" onchange="onCdpInstitutionChange()"></select>
+                            </label>
+                            <label>Gross yearly rate (%)
+                                <input type="number" id="cdp-rate" class="input" min="0" max="30" step="0.01" oninput="onCdpRateInput()">
+                            </label>
+                            <label>Term (months)
+                                <input type="number" id="cdp-months" class="input" min="1" max="120" step="1" value="12" oninput="renderCdpCalc()">
+                            </label>
+                            <label>Tax on interest (%)
+                                <input type="number" id="cdp-tax" class="input" min="0" max="50" step="0.5" value="15" oninput="renderCdpCalc()">
+                            </label>
+                        </div>
+                        <div class="an-calc-result" id="cdp-result"></div>
+                        <div id="cdp-table"></div>
+                        <div id="cdp-compare"></div>
+                    </div>
+
+                    <div class="an-calc-panel" data-calc-panel="debt">
+                        <p class="an-lede">How long a balance takes to pay off with a fixed monthly payment, and what paying a bit more saves. Pre-filled from the latest card statements.</p>
+                        <div class="an-calc-inputs">
+                            <label>Balance (₡)<input type="text" inputmode="decimal" autocomplete="off" data-money id="debt-balance" class="input" min="0" step="10000" oninput="renderDebtCalc()"></label>
+                            <label>Yearly interest (%)<input type="number" id="debt-apr" class="input" min="0" max="100" step="0.5" oninput="renderDebtCalc()"></label>
+                            <label>Monthly payment (₡)<input type="text" inputmode="decimal" autocomplete="off" data-money id="debt-payment" class="input" min="0" step="5000" oninput="renderDebtCalc()"></label>
+                            <label>Extra per month (₡)<input type="text" inputmode="decimal" autocomplete="off" data-money id="debt-extra" class="input" min="0" step="5000" value="50000" oninput="renderDebtCalc()"></label>
+                        </div>
+                        <div class="an-calc-result" id="debt-result"></div>
+                    </div>
+
+                    <div class="an-calc-panel" data-calc-panel="goal">
+                        <p class="an-lede">How long until a goal - like the emergency fund - at a monthly saving. Pre-filled with 3 months of spending.</p>
+                        <div class="an-calc-inputs">
+                            <label>Goal (₡)<input type="text" inputmode="decimal" autocomplete="off" data-money id="goal-target" class="input" min="0" step="50000" oninput="renderGoalCalc()"></label>
+                            <label>Already saved (₡)<input type="text" inputmode="decimal" autocomplete="off" data-money id="goal-saved" class="input" min="0" step="10000" value="0" oninput="renderGoalCalc()"></label>
+                            <label>Saving per month (₡)<input type="text" inputmode="decimal" autocomplete="off" data-money id="goal-monthly" class="input" min="0" step="5000" oninput="renderGoalCalc()"></label>
+                            <label>Yearly return (%)<input type="number" id="goal-rate" class="input" min="0" max="30" step="0.5" value="4" oninput="renderGoalCalc()"></label>
+                        </div>
+                        <div class="an-calc-result" id="goal-result"></div>
+                    </div>
+
+                    <div class="an-calc-panel" data-calc-panel="invest">
+                        <p class="an-lede">An illustration with compound interest - not a promise or advice. Real returns vary.</p>
+                        <div class="an-calc-inputs">
+                            <label>Monthly amount (₡)
+                                <input type="text" inputmode="decimal" autocomplete="off" data-money id="calc-monthly" class="input" min="0" step="5000">
+                            </label>
+                            <label>Yearly return (%)
+                                <input type="number" id="calc-rate" class="input" min="0" max="30" step="0.5" value="6" oninput="renderInvestCalc()">
+                            </label>
+                            <label>Years
+                                <input type="range" id="calc-years" min="1" max="30" value="10" oninput="renderInvestCalc()">
+                                <span id="calc-years-label"></span>
+                            </label>
+                        </div>
+                        <div class="an-calc-result" id="calc-result"></div>
+                        <div id="chart-invest" class="an-chart"></div>
+                    </div>
+
+                    <div class="an-calc-panel" data-calc-panel="fx">
+                        <p class="an-lede">Uses the dollar rate set above (Adjust). Handy before buying in dollars or paying a USD balance.</p>
+                        <div class="an-calc-inputs">
+                            <label>Dollars (US$)<input type="text" inputmode="decimal" autocomplete="off" data-money id="fx-usd" class="input" min="0" step="1" oninput="renderFx('usd')"></label>
+                            <label>Colones (₡)<input type="text" inputmode="decimal" autocomplete="off" data-money id="fx-crc" class="input" min="0" step="1000" oninput="renderFx('crc')"></label>
+                        </div>
+                        <div class="an-calc-result" id="fx-result"></div>
+                    </div>
+                </section>
             </div>
 
             <!-- View: Forecast -->
             <div id="view-forecast" class="view">
                 <div class="view-header">
-                    <h2>Forecast <span class="section-caption" id="forecast-caption"></span></h2>
+                    <div>
+                        <h2>Forecast <span class="section-caption" id="forecast-caption"></span></h2>
+                        <p class="view-subtitle">Where this month is headed, what's already committed and how much you can still spend.</p>
+                    </div>
+                    <div class="fc-chips" id="fc-chips"></div>
                 </div>
 
-                <div class="settings-section forecast-section">
-                    <div class="forecast-top">
-                        <div>
-                            <div class="budget-left-value money-value" id="forecast-left">₡0</div>
-                            <p class="forecast-sentence" id="forecast-sentence"></p>
+                <!-- 1. The answer -->
+                <section class="dsec">
+                    <div class="dpanel fc-hero">
+                        <div class="fc-hero-main">
+                            <div class="fc-eyebrow" id="fc-eyebrow"></div>
+                            <div class="fc-hero-value money-value" id="forecast-left">₡0</div>
+                            <div class="fc-hero-range" id="fc-range"></div>
+                            <p class="fc-hero-sentence" id="forecast-sentence"></p>
                         </div>
-                        <div class="budget-equation" id="forecast-equation"></div>
+                        <div class="fc-hero-side">
+                            <div class="fc-eq" id="forecast-equation"></div>
+                        </div>
                     </div>
+                    <div class="dpanel dstats fc-kpis" id="fc-kpis"></div>
+                </section>
 
-                    <div class="forecast-confidence" id="forecast-confidence"></div>
-
-                    <div class="forecast-legend">
-                        <span><span class="forecast-swatch forecast-spent"></span>Spent so far</span>
-                        <span><span class="forecast-swatch forecast-rest"></span>Expected rest of month</span>
-                        <span><span class="forecast-swatch forecast-cuotas"></span>Tasa Cero cuotas</span>
-                        <span><span class="forecast-swatch forecast-tick-swatch"></span>Budget</span>
-                        <span class="forecast-legend-hint">Click a category to see how it's calculated.</span>
+                <!-- 2. The month, day by day -->
+                <section class="dsec">
+                    <header class="dsec-head">
+                        <h3>The month, day by day</h3>
+                        <div class="segmented dseg" id="fc-compare" role="group" aria-label="Compare with">
+                            <button type="button" data-compare="typical" class="active" onclick="setForecastCompare('typical')">Usual month</button>
+                            <button type="button" data-compare="last_month" onclick="setForecastCompare('last_month')">Last month</button>
+                            <button type="button" data-compare="none" onclick="setForecastCompare('none')">None</button>
+                        </div>
+                    </header>
+                    <div class="dpanel">
+                        <div id="fc-chart" class="fc-chart"></div>
+                        <p class="dmuted fc-chart-note" id="fc-chart-note"></p>
                     </div>
-                    <div id="forecast-lines" class="forecast-lines"></div>
+                </section>
+
+                <!-- 3. What's coming + what if -->
+                <div class="fc-grid">
+                    <section class="dsec">
+                        <header class="dsec-head"><h3>Coming up <span class="section-caption">(next 30 days)</span></h3></header>
+                        <div class="dpanel fc-upcoming" id="fc-upcoming"></div>
+                    </section>
+                    <section class="dsec">
+                        <header class="dsec-head"><h3>What if…?</h3></header>
+                        <div class="dpanel fc-whatif">
+                            <label class="fc-field">
+                                <span>Cut everyday spending for the rest of the month</span>
+                                <span class="fc-slider-row">
+                                    <input type="range" id="fc-cut" min="0" max="50" step="5" value="0" oninput="updateForecastWhatIf()" aria-label="Cut everyday spending">
+                                    <output id="fc-cut-out">0%</output>
+                                </span>
+                            </label>
+                            <label class="fc-field">
+                                <span>A one-off purchase this month</span>
+                                <input type="text" inputmode="decimal" autocomplete="off" data-money id="fc-purchase" class="input money-value" placeholder="₡0" oninput="updateForecastWhatIf()">
+                            </label>
+                            <div class="fc-whatif-result" id="fc-whatif-result"></div>
+                        </div>
+                    </section>
                 </div>
+
+                <!-- 4. Categories -->
+                <section class="dsec">
+                    <header class="dsec-head">
+                        <h3>By category</h3>
+                        <div class="segmented dseg" id="fc-filter" role="group" aria-label="Show">
+                            <button type="button" data-filter="attention" class="active" onclick="setForecastFilter('attention')">Needs attention</button>
+                            <button type="button" data-filter="everyday" onclick="setForecastFilter('everyday')">Everyday</button>
+                            <button type="button" data-filter="planned" onclick="setForecastFilter('planned')">Bills &amp; big buys</button>
+                            <button type="button" data-filter="all" onclick="setForecastFilter('all')">All</button>
+                        </div>
+                    </header>
+                    <div class="dpanel fc-lines-panel">
+                        <p class="dmuted fc-filter-hint" id="fc-filter-hint"></p>
+                        <div id="forecast-lines" class="fc-lines"></div>
+                    </div>
+                </section>
+
+                <!-- 5. The months after -->
+                <section class="dsec">
+                    <header class="dsec-head"><h3>Next 6 months</h3></header>
+                    <div class="dpanel">
+                        <p class="dmuted fc-outlook-hint">A usual month of spending, plus the Tasa Cero cuotas and card debt payments already scheduled, against your expected income.</p>
+                        <div id="fc-outlook" class="fc-outlook"></div>
+                    </div>
+                </section>
+
+                <!-- 6. How it works -->
+                <section class="dsec">
+                    <details class="dpanel fc-about">
+                        <summary>What is this forecast, and how far can I trust it?</summary>
+                        <div id="fc-about"></div>
+                    </details>
+                </section>
             </div>
 
             <!-- View: Categories -->
             <div id="view-categories" class="view">
                 <div class="view-header">
-                    <h2>Categories</h2>
-                    <button class="btn btn-primary" onclick="showAddCategoryModal()">
-                        <span>+ Add Category</span>
-                    </button>
+                    <div>
+                        <h2>Categories</h2>
+                        <p class="view-subtitle">Each purchase gets a category from the rules below, matched against the merchant name.</p>
+                    </div>
+                    <div class="view-header-actions">
+                        <button class="btn btn-secondary" onclick="triggerRecategorize(this)">Re-apply Rules</button>
+                        <button class="btn btn-primary" onclick="showAddCategoryModal()">
+                            <span>+ Add Category</span>
+                        </button>
+                    </div>
                 </div>
 
-                <div id="categories-list" class="categories-list">
+                <div id="categories-status" class="cat-status" hidden></div>
+
+                <div id="categories-list" class="cat-layout">
                     <p class="loading">Loading categories...</p>
                 </div>
             </div>
 
             <!-- View: Settings -->
             <div id="view-settings" class="view">
-                <div class="view-header">
-                    <h2>Settings</h2>
-                </div>
-
-                <div class="settings-section">
-                    <h3>Google credentials</h3>
-                    <p id="credentials-status" class="field-hint">Checking...</p>
-                    <label id="credentials-dropzone" class="dropzone"
-                           ondragover="event.preventDefault(); this.classList.add('dragover')"
-                           ondragleave="this.classList.remove('dragover')"
-                           ondrop="handleCredentialsDrop(event)">
-                        <input type="file" id="credentials-file" accept=".json,application/json"
-                               onchange="handleCredentialsFile(this.files[0])" hidden>
-                        <strong>Drop your Google .json file here</strong>
-                        <span>or click to choose it (the client_secret_....json you downloaded from Google)</span>
-                    </label>
-                    <p class="field-hint">Stays on this computer. After uploading, click "Sync Now" below to log in to Gmail.</p>
-                </div>
-
-                <div class="settings-section">
-                    <h3>Bank statements</h3>
-                    <p class="field-hint">Upload the monthly statement PDF (estado de cuenta) from your bank. It is the bank's own record, so it shows what the emails can't: interest, insurance charges, the amount to pay in full, the due date and your real interest rate. If the bank changes the layout, a statement that doesn't add up is flagged for review instead of being trusted.</p>
-                    <label id="statement-dropzone" class="dropzone"
-                           ondragover="event.preventDefault(); this.classList.add('dragover')"
-                           ondragleave="this.classList.remove('dragover')"
-                           ondrop="handleStatementDrop(event)">
-                        <input type="file" id="statement-file" accept=".pdf,application/pdf" multiple
-                               onchange="handleStatementFiles(this.files)" hidden>
-                        <strong>Drop a statement PDF here</strong>
-                        <span>or click to choose one (you can pick several)</span>
-                    </label>
-                    <p class="field-hint">Stays on this computer.</p>
-                </div>
-
-                <div class="settings-section">
-                    <h3>Email Sources</h3>
-                    <p class="field-hint">The bank addresses the app reads transaction alerts from - not your own email. BAC and Promerica are pre-loaded; add more here if you bank elsewhere.</p>
-                    <div id="email-sources-list">
-                        <p class="loading">Loading...</p>
+                <div class="view-header settings-header">
+                    <div>
+                        <h2>Settings</h2>
+                        <p class="settings-subtitle">Connections and upkeep. Everything stays on this computer.</p>
                     </div>
-                    <button class="btn btn-primary" onclick="showAddEmailSourceModal()" style="margin-top: 16px;">
-                        + Add Email Source
-                    </button>
                 </div>
 
-                <div class="settings-section">
-                    <h3>Sync Status</h3>
-                    <div id="sync-status">
-                        <p id="last-sync-time">Last sync: Never</p>
-                        <button id="btn-sync-now" class="btn btn-primary" onclick="triggerSync()">Sync Now</button>
-                    </div>
-                    <p class="field-hint">Brings in any new transactions from the last 30 days. Do this weekly to keep things current.</p>
+                <div class="settings-grid">
+                    <!-- Gmail: status, sync, credentials -->
+                    <section class="set-card set-card-gmail">
+                        <header class="set-card-head">
+                            <span class="set-card-icon"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><polyline points="22 6 12 13 2 6"/></svg></span>
+                            <div class="set-card-titles">
+                                <h3>Gmail</h3>
+                                <p>Reads the bank's purchase alerts from your inbox.</p>
+                            </div>
+                            <span class="status-pill" id="gmail-pill">Checking...</span>
+                        </header>
 
-                    <details class="maintenance-action">
-                        <summary>Missing a gap? Sync a specific date range instead</summary>
-                        <div class="date-range-row">
-                            <input type="date" id="sync-range-start" class="input">
-                            <span>to</span>
-                            <input type="date" id="sync-range-end" class="input">
-                            <button id="btn-sync-range" class="btn btn-secondary" onclick="triggerSyncRange()">Sync Range</button>
+                        <div class="set-row set-row-sync" id="sync-status">
+                            <div>
+                                <strong>Sync recent transactions</strong>
+                                <p class="field-hint" id="last-sync-time">Last sync: Never</p>
+                            </div>
+                            <button id="btn-sync-now" class="btn btn-primary" onclick="triggerSync()">Sync Now</button>
                         </div>
-                        <p class="field-hint">Use this instead of "Sync Now" to backfill a known gap (e.g. you skipped a few weeks) without re-checking everything since.</p>
-                    </details>
-                </div>
+                        <p class="field-hint set-note">Brings in anything new from the last 30 days. Once a week is enough.</p>
 
-                <div class="settings-section">
-                    <h3>App Controls</h3>
+                        <details class="set-disclosure">
+                            <summary>Missing a gap? Sync a specific date range</summary>
+                            <div class="date-range-row">
+                                <input type="date" id="sync-range-start" class="input">
+                                <span>to</span>
+                                <input type="date" id="sync-range-end" class="input">
+                                <button id="btn-sync-range" class="btn btn-secondary" onclick="triggerSyncRange()">Sync Range</button>
+                            </div>
+                            <p class="field-hint">Backfills only those dates (e.g. a few skipped weeks) without re-checking everything since.</p>
+                        </details>
 
-                    <div class="maintenance-action">
-                        <div>
-                            <strong>Re-apply category rules</strong>
-                            <p class="field-hint">Run this after you add or edit a rule in Categories - it sorts your already-synced "Uncategorized" transactions using the new rule.</p>
+                        <details class="set-disclosure" id="credentials-details">
+                            <summary>Google credentials file</summary>
+                            <p id="credentials-status" class="field-hint">Checking...</p>
+                            <label id="credentials-dropzone" class="dropzone dropzone-compact"
+                                   ondragover="event.preventDefault(); this.classList.add('dragover')"
+                                   ondragleave="this.classList.remove('dragover')"
+                                   ondrop="handleCredentialsDrop(event)">
+                                <input type="file" id="credentials-file" accept=".json,application/json"
+                                       onchange="handleCredentialsFile(this.files[0])" hidden>
+                                <strong>Drop your Google .json file here</strong>
+                                <span>or click to choose it (the client_secret_....json you downloaded from Google)</span>
+                            </label>
+                        </details>
+
+                        <div class="set-row">
+                            <div>
+                                <strong>Reconnect Gmail</strong>
+                                <p class="field-hint">If syncing fails with a login or permission error, click this, then "Sync Now" to log in again.</p>
+                            </div>
+                            <button id="btn-reconnect-gmail" class="btn btn-secondary" onclick="triggerReconnectGmail()">Reconnect</button>
                         </div>
-                        <button id="btn-recategorize" class="btn btn-secondary" onclick="triggerRecategorize()">Re-apply Rules</button>
-                    </div>
+                    </section>
 
-                    <div class="maintenance-action">
-                        <div>
-                            <strong>Reconnect Gmail</strong>
-                            <p class="field-hint">If syncing stops working with a login/permission error, click this, then click "Sync Now" above to log in again.</p>
+                    <!-- Email sources -->
+                    <section class="set-card">
+                        <header class="set-card-head">
+                            <span class="set-card-icon"><svg viewBox="0 0 24 24"><path d="M3 21h18"/><path d="M5 21V10"/><path d="M19 21V10"/><path d="M9 21V10"/><path d="M15 21V10"/><polygon points="12 2 21 8 3 8 12 2"/></svg></span>
+                            <div class="set-card-titles">
+                                <h3>Bank senders</h3>
+                                <p>The bank addresses alerts come from - not your own email.</p>
+                            </div>
+                        </header>
+                        <div id="email-sources-list" class="source-list">
+                            <p class="loading">Loading...</p>
                         </div>
-                        <button id="btn-reconnect-gmail" class="btn btn-secondary" onclick="triggerReconnectGmail()">Reconnect Gmail</button>
-                    </div>
+                        <button class="btn btn-secondary set-card-action" onclick="showAddEmailSourceModal()">+ Add sender</button>
+                    </section>
+
+                    <!-- Upkeep -->
+                    <section class="set-card">
+                        <header class="set-card-head">
+                            <span class="set-card-icon"><svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></span>
+                            <div class="set-card-titles">
+                                <h3>Upkeep</h3>
+                                <p>Occasional fixes, safe to run any time.</p>
+                            </div>
+                        </header>
+                        <div class="set-row">
+                            <div>
+                                <strong>Re-apply category rules</strong>
+                                <p class="field-hint">After adding or editing a rule in Categories, sorts the "Uncategorized" transactions already synced.</p>
+                            </div>
+                            <button id="btn-recategorize" class="btn btn-secondary" onclick="triggerRecategorize(this)">Re-apply</button>
+                        </div>
+                    </section>
                 </div>
             </div>
         </main>
@@ -629,7 +1091,7 @@
                     </div>
                     <div class="form-group">
                         <label id="plan-total-amount-label">Total Amount</label>
-                        <input type="number" id="plan-total-amount" class="input" step="0.01" min="0.01" required>
+                        <input type="text" inputmode="decimal" autocomplete="off" data-money id="plan-total-amount" class="input" step="0.01" min="0.01" required>
                         <p class="field-hint" id="plan-total-amount-hint" data-i18n-html>For a plan already in progress elsewhere, enter the <strong>remaining balance</strong>, not the original price.</p>
                     </div>
                     <div class="form-group">
@@ -710,20 +1172,6 @@
                         <input type="color" id="category-color" class="input" value="#6B7280">
                     </div>
 
-                    <div id="category-rules-section" class="form-group" hidden>
-                        <label>Auto-categorization Rules</label>
-                        <div id="category-rules-list" class="rules-list"></div>
-                        <div class="rule-add-row">
-                            <select id="new-rule-match-type" class="input">
-                                <option value="starts_with">Starts with</option>
-                                <option value="contains">Contains</option>
-                                <option value="regex" disabled>Regex (coming soon)</option>
-                            </select>
-                            <input type="text" id="new-rule-value" class="input" placeholder="Merchant text, e.g. UBER">
-                            <button type="button" class="btn btn-secondary" onclick="addCategorizationRule()">+ Add Rule</button>
-                        </div>
-                    </div>
-
                     <div class="form-actions">
                         <button type="submit" class="btn btn-primary">Save</button>
                         <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
@@ -751,20 +1199,20 @@
                         </div>
                         <div class="form-group">
                             <label>Type</label>
-                            <select id="tx-type" class="input">
+                            <select id="tx-type" class="input" onchange="onTransactionTypeChange()">
                                 <option value="purchase">Purchase</option>
-                                <option value="payment">Payment to the card</option>
+                                <option value="payment">Card payment</option>
                             </select>
                         </div>
                     </div>
-                    <div class="form-group">
+                    <div class="form-group" id="tx-merchant-group">
                         <label>Merchant</label>
                         <input type="text" id="tx-merchant" class="input" placeholder="e.g. Auto Mercado" required>
                     </div>
                     <div class="form-row">
                         <div class="form-group">
                             <label>Amount</label>
-                            <input type="number" id="tx-amount" class="input" step="0.01" min="0.01" required>
+                            <input type="text" inputmode="decimal" autocomplete="off" data-money id="tx-amount" class="input" step="0.01" min="0.01" required>
                         </div>
                         <div class="form-group">
                             <label>Currency</label>
@@ -778,7 +1226,7 @@
                         <label>Card</label>
                         <select id="tx-card" class="input" onchange="onTransactionCardChange()"></select>
                     </div>
-                    <div class="form-group">
+                    <div class="form-group" id="tx-category-group">
                         <label>Category</label>
                         <select id="tx-category" class="input"></select>
                     </div>
@@ -798,7 +1246,7 @@
     <div id="modal-income" class="modal" style="display: none;">
         <div class="modal-content">
             <div class="modal-header">
-                <h3>Add Payment</h3>
+                <h3>Add Income</h3>
                 <button class="modal-close" onclick="closeModal()">&times;</button>
             </div>
             <div class="modal-body">
@@ -810,7 +1258,7 @@
                     </div>
                     <div class="form-group">
                         <label>Amount</label>
-                        <input type="number" id="income-amount" class="input" step="0.01" min="0.01" required>
+                        <input type="text" inputmode="decimal" autocomplete="off" data-money id="income-amount" class="input" step="0.01" min="0.01" required>
                     </div>
                     <div class="form-group">
                         <label>Currency</label>
@@ -821,7 +1269,67 @@
                     </div>
                     <div class="form-group">
                         <label>Description</label>
-                        <input type="text" id="income-description" class="input" placeholder="e.g. 1st payment">
+                        <input type="text" id="income-description" class="input" placeholder="e.g. Salary, bonus">
+                    </div>
+                    <div class="form-group">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="income-extra">
+                            Extra - not my regular salary
+                        </label>
+                        <p class="field-hint">Aguinaldo, bonus, stocks, money someone paid back. It comes on top of your salary (which still counts as expected until it arrives) and isn't budgeted - it pays card debt first.</p>
+                    </div>
+                    <div class="form-group">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="income-pending">
+                            Someone owes me this - it hasn't arrived yet
+                        </label>
+                        <p class="field-hint">E.g. family paying you back for something on your card. It shows as "to collect" and only counts as income once you mark it received.</p>
+                    </div>
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary">Save</button>
+                        <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Recurring payment (subscription) Modal -->
+    <div id="modal-subscription" class="modal" style="display: none;">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="subscription-modal-title">Recurring Payment</h3>
+                <button class="modal-close" onclick="closeModal()">&times;</button>
+            </div>
+            <div class="modal-body">
+                <form id="subscription-form" onsubmit="saveSubscription(event)">
+                    <input type="hidden" id="subscription-id">
+                    <div class="form-group">
+                        <label>Name</label>
+                        <input type="text" id="subscription-name" class="input" placeholder="e.g. Netflix, Claro, rent" required>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>Monthly Amount</label>
+                            <input type="text" inputmode="decimal" autocomplete="off" data-money id="subscription-amount" class="input" required>
+                        </div>
+                        <div class="form-group">
+                            <label>Currency</label>
+                            <select id="subscription-currency" class="input">
+                                <option value="CRC">CRC</option>
+                                <option value="USD">USD</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label>Charged on day</label>
+                        <input type="number" id="subscription-day" class="input" min="1" max="31" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Category (Optional)</label>
+                        <select id="subscription-category" class="input">
+                            <option value="">None</option>
+                        </select>
                     </div>
                     <div class="form-actions">
                         <button type="submit" class="btn btn-primary">Save</button>
@@ -851,13 +1359,19 @@
                         <label>Balances As Of</label>
                         <input type="date" id="payoff-as-of" class="input payoff-as-of" required oninput="renderPayoffProjection()">
                     </div>
+                    <label class="switch-row" id="payoff-auto-row">
+                        <input type="checkbox" id="payoff-auto" onchange="onPayoffAutoChange()">
+                        <span class="switch" aria-hidden="true"></span>
+                        <span><strong>Update automatically</strong><br>
+                            <span class="field-hint">Balance, interest rate and date follow your latest statement and every payment you log. Your monthly payment and spending stay as you set them.</span></span>
+                    </label>
                     <div id="payoff-statement-hint" class="payoff-statement-hint"></div>
                     <div class="payoff-columns">
                         <div class="payoff-col">
                             <h4>CRC</h4>
                             <div class="form-group">
                                 <label>Amount Owed (₡)</label>
-                                <input type="number" id="payoff-balance-crc" class="input money-value" min="0" step="0.01" value="0" oninput="renderPayoffProjection()">
+                                <input type="text" inputmode="decimal" autocomplete="off" data-money id="payoff-balance-crc" class="input money-value" min="0" step="0.01" value="0" oninput="renderPayoffProjection()">
                             </div>
                             <div class="form-group">
                                 <label>Interest Rate (% per year)</label>
@@ -865,11 +1379,11 @@
                             </div>
                             <div class="form-group">
                                 <label>I'll Pay per Month (₡)</label>
-                                <input type="number" id="payoff-payment-crc" class="input money-value" min="0" step="0.01" value="0" oninput="renderPayoffProjection()">
+                                <input type="text" inputmode="decimal" autocomplete="off" data-money id="payoff-payment-crc" class="input money-value" min="0" step="0.01" value="0" oninput="renderPayoffProjection()">
                             </div>
                             <div class="form-group">
                                 <label>New Spending per Month (₡)</label>
-                                <input type="number" id="payoff-spend-crc" class="input money-value" min="0" step="0.01" oninput="renderPayoffProjection()">
+                                <input type="text" inputmode="decimal" autocomplete="off" data-money id="payoff-spend-crc" class="input money-value" min="0" step="0.01" oninput="renderPayoffProjection()">
                                 <p class="field-hint" id="payoff-spend-hint-crc"></p>
                             </div>
                             <div id="payoff-result-crc" class="payoff-result"></div>
@@ -878,7 +1392,7 @@
                             <h4>USD</h4>
                             <div class="form-group">
                                 <label>Amount Owed ($)</label>
-                                <input type="number" id="payoff-balance-usd" class="input money-value" min="0" step="0.01" value="0" oninput="renderPayoffProjection()">
+                                <input type="text" inputmode="decimal" autocomplete="off" data-money id="payoff-balance-usd" class="input money-value" min="0" step="0.01" value="0" oninput="renderPayoffProjection()">
                             </div>
                             <div class="form-group">
                                 <label>Interest Rate (% per year)</label>
@@ -886,11 +1400,11 @@
                             </div>
                             <div class="form-group">
                                 <label>I'll Pay per Month ($)</label>
-                                <input type="number" id="payoff-payment-usd" class="input money-value" min="0" step="0.01" value="0" oninput="renderPayoffProjection()">
+                                <input type="text" inputmode="decimal" autocomplete="off" data-money id="payoff-payment-usd" class="input money-value" min="0" step="0.01" value="0" oninput="renderPayoffProjection()">
                             </div>
                             <div class="form-group">
                                 <label>New Spending per Month ($)</label>
-                                <input type="number" id="payoff-spend-usd" class="input money-value" min="0" step="0.01" oninput="renderPayoffProjection()">
+                                <input type="text" inputmode="decimal" autocomplete="off" data-money id="payoff-spend-usd" class="input money-value" min="0" step="0.01" oninput="renderPayoffProjection()">
                                 <p class="field-hint" id="payoff-spend-hint-usd"></p>
                             </div>
                             <div id="payoff-result-usd" class="payoff-result"></div>

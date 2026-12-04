@@ -61,7 +61,7 @@ def test_upload_stores_and_links_card(client):
     card = client.post("/api/cards", json={"name": "Test Amex", "last_four": "1112", "color": "#112233"}).json()
     r = client.post("/api/statements/upload", files={"file": ("s.pdf", make_pdf(statement_text()), "application/pdf")})
     assert r.status_code == 200, r.text
-    [row] = r.json()
+    [row] = r.json()["statements"]
     assert row["card_id"] == card["id"] and row["card_name"] == "Test Amex"
     assert row["status"] == "ok" and row["closing_balance_crc"] == "3500.00"
     assert row["payments_crc"] == "500.00"          # stored positive
@@ -72,15 +72,31 @@ def test_upload_stores_and_links_card(client):
     assert len(client.get("/api/statements").json()) == 1
 
 
-def test_upload_without_matching_card_warns_then_reparse_links_it(client):
+def test_upload_without_matching_card_creates_it(client):
     pdf = make_pdf(statement_text())
-    [row] = client.post("/api/statements/upload", files={"file": ("s.pdf", pdf, "application/pdf")}).json()
-    assert row["card_id"] is None and row["status"] == "needs_review"
-    assert any("No card in the app matches" in w for w in row["warnings"])
+    [row] = client.post("/api/statements/upload", files={"file": ("s.pdf", pdf, "application/pdf")}).json()["statements"]
+    assert row["card_name"] == "BAC AMERICAN EXPRESS" and row["status"] == "ok"
+    [card] = client.get("/api/cards").json()
+    assert card["last_four"] == "1112" and card["bank"] == "BAC" and card["cutoff_day"] == 18
 
-    client.post("/api/cards", json={"name": "Late Card", "last_four": "1112", "color": "#112233"})
+    client.post("/api/statements/upload", files={"file": ("s.pdf", pdf, "application/pdf")})
+    assert len(client.get("/api/cards").json()) == 1
+
+
+def test_reparse_warns_when_card_was_deleted(client, ):
+    from backend import models
+    from backend.database import SessionLocal
+    pdf = make_pdf(statement_text())
+    client.post("/api/statements/upload", files={"file": ("s.pdf", pdf, "application/pdf")})
+    db = SessionLocal()
+    try:
+        db.query(models.Statement).update({"card_id": None})
+        db.query(models.Card).delete()
+        db.commit()
+    finally:
+        db.close()
     [again] = client.post("/api/statements/reparse").json()
-    assert again["card_name"] == "Late Card" and again["status"] == "ok"
+    assert again["card_id"] is None and any("No card in the app matches" in w for w in again["warnings"])
 
 
 def test_upload_rejects_garbage(client):
@@ -112,7 +128,7 @@ def test_due_soon_and_mark_paid(client):
     from backend.database import SessionLocal
 
     client.post("/api/cards", json={"name": "Test Amex", "last_four": "1112", "color": "#112233"})
-    [row] = client.post("/api/statements/upload", files={"file": ("s.pdf", make_pdf(statement_text()), "application/pdf")}).json()
+    [row] = client.post("/api/statements/upload", files={"file": ("s.pdf", make_pdf(statement_text()), "application/pdf")}).json()["statements"]
     due = date(2026, 10, 3)                                   # the fixture's pay-in-full date
     db = SessionLocal()
     try:
@@ -142,7 +158,7 @@ def test_payoff_plan_offers_latest_statement_numbers(client):
     snap = client.get(f"/api/cards/{card['id']}/payoff-plan").json()["statement"]
     assert snap["period"] == "2026-09" and snap["cut_date"] == "2026-09-18"
     assert snap["balance_crc"] == "3500.00" and snap["balance_usd"] == "41.00"
-    assert snap["annual_rate_crc"] == "35.8800" and snap["min_payment_crc"] == "1000.00"
+    assert float(snap["annual_rate_crc"]) == 35.88 and snap["min_payment_crc"] == "1000.00"
 
 
 def _upload_with_card(client):
@@ -171,14 +187,20 @@ def test_logged_payments_update_position_status_and_debt(client):
 
     d = client.get("/api/analytics/cost-of-debt").json()
     assert float(d["total_debt_crc"]) < debt_before
-    # a month of interest at today's balance: 2,500 CRC @35.88% + 35 USD @29.64%, /12
+    # a month of interest on the statement part still unpaid (pay-in-full 3,300 / 40
+    # less 1,000 / 6 paid): 2,300 CRC @35.88% + 34 USD @29.64%, /12
     assert float(d["projected_interest_crc"]) == pytest.approx(
+        (2300 * 0.3588 + 34 * float(d["usd_to_crc_rate"]) * 0.2964) / 12, rel=1e-4)
+    # if the next statement weren't paid in full: everything owed now
+    assert float(d["interest_at_risk_crc"]) == pytest.approx(
         (2500 * 0.3588 + 35 * float(d["usd_to_crc_rate"]) * 0.2964) / 12, rel=1e-4)
     assert float(d["paid_since_crc"]) > 0 and float(d["statement_debt_crc"]) == pytest.approx(debt_before)
 
     client.post("/api/payments", json={"card_id": card["id"], "amount": "2300", "currency": "CRC", "date": "2026-10-01"})
     client.post("/api/payments", json={"card_id": card["id"], "amount": "34", "currency": "USD", "date": "2026-10-01"})
     assert client.get("/api/debt/positions").json()[0]["status"] == "paid"
+    # paid in full: no more interest on it
+    assert float(client.get("/api/analytics/cost-of-debt").json()["projected_interest_crc"]) == 0
 
     # the payoff planner starts from the balance after those payments
     snap = client.get(f"/api/cards/{card['id']}/payoff-plan").json()["statement"]
@@ -280,3 +302,205 @@ def test_snapshot_export_has_the_numbers_and_no_identifiers(client):
 def test_snapshot_export_works_with_nothing_imported(client):
     r = client.get("/api/export/snapshot")
     assert r.status_code == 200 and "No bank statements imported" in r.text
+
+
+# ---- DAVIbank -----------------------------------------------------------------
+
+from statement_fixtures import DAVI_TEXT
+
+
+def test_davibank_parses_totals_and_movements():
+    (st,) = sp.parse_text(DAVI_TEXT)
+    assert st.bank == "DAVIbank" and st.account_last4 == "1111" and st.period == "2026-09"
+    assert st.status == "ok", st.warnings
+    assert st.amounts["CRC"]["cash_payment"] == Decimal("13500.00") == st.amounts["CRC"]["closing_balance"]
+    assert st.amounts["USD"]["purchases_total"] == Decimal("40.00")
+    assert st.amounts["CRC"]["payments_total"] == Decimal("500.00")
+    buys = [m for m in st.movements if m.kind == "purchase"]
+    assert [(m.merchant, m.currency, m.amount) for m in buys] == [
+        ("UBER RIDES", "CRC", Decimal("1000.00")),
+        ("TIENDA UNO", "CRC", Decimal("2500.00")),
+        ("TIENDA UNO", "CRC", Decimal("-200.00")),
+        ("STREAMING SUBSCR", "USD", Decimal("40.00")),
+    ]
+    assert [(m.kind, m.amount) for m in st.movements if m.kind == "payment"] == [("payment", Decimal("500.00"))]
+
+
+def test_davibank_wrong_currency_guess_is_flagged():
+    (st,) = sp.parse_text(DAVI_TEXT.replace("Total compras del período (17/08/2026 al 18/09/2026) 3,300.00 40.00",
+                                            "Total compras del período (17/08/2026 al 18/09/2026) 3,300.00 0.00"))
+    assert st.status == "needs_review"
+
+
+def test_davibank_import_creates_card_and_transactions_once(client):
+    from backend import models, statements
+    from backend.database import SessionLocal
+    db = SessionLocal()
+    try:
+        rows, added = statements.import_pdf_with_transactions(db, make_pdf(DAVI_TEXT))
+        assert added == 5 and rows[0].card is not None and rows[0].card.last_four == "1112"
+        _, again = statements.import_pdf_with_transactions(db, make_pdf(DAVI_TEXT))
+        assert again == 0
+        assert db.query(models.Transaction).count() == 5
+        assert db.query(models.Card).count() == 1
+    finally:
+        db.close()
+
+
+def test_davibank_dollar_payments_are_told_apart_by_the_totals():
+    text = DAVI_TEXT.replace("Pagos recibidos -500.00 -0.00", "Pagos recibidos -500.00 -30.00").replace(
+        "29/08/2026 SEL - Pago de la Cuenta de Débito (-500.00) (400.00) (100.00)",
+        "29/08/2026 SEL - Pago de la Cuenta de Débito (-500.00) (400.00) (100.00)\\n"
+        "30/08/2026 SEL - Pago de la Cuenta de Débito (-20.00) (20.00) 0.00\\n"
+        "31/08/2026 SEL - Pago de la Cuenta de Débito (-10.00) (10.00) 0.00").replace("\\n", "\n")
+    text = text.replace("Saldo anterior 10,000.00 0.00", "Saldo anterior 10,000.00 30.00")
+    (st,) = sp.parse_text(text)
+    pays = {(m.amount, m.currency) for m in st.movements if m.kind == "payment"}
+    assert pays == {(Decimal("500.00"), "CRC"), (Decimal("20.00"), "USD"), (Decimal("10.00"), "USD")}
+    assert not any("payment lines" in w for w in st.warnings)
+
+
+def test_auto_updating_payoff_plan_follows_payments(client):
+    card = _upload_with_card(client)
+    plan = {"balance_as_of": "2026-01-01", "balance_crc": "9999", "balance_usd": "0",
+            "annual_rate_crc": "0", "annual_rate_usd": "0",
+            "monthly_payment_crc": "700", "monthly_payment_usd": "10"}
+
+    # without auto-update the plan keeps what was typed in
+    client.put(f"/api/cards/{card['id']}/payoff-plan", json=plan)
+    client.post("/api/payments", json={"card_id": card["id"], "amount": "1000", "currency": "CRC", "date": "2026-09-25"})
+    kept = client.get(f"/api/cards/{card['id']}/payoff-plan").json()["plan"]
+    assert float(kept["balance_crc"]) == 9999 and kept["auto_update"] is False
+
+    # with it, balance / rates / date follow the statement less payments since;
+    # the payment the user chose stays
+    saved = client.put(f"/api/cards/{card['id']}/payoff-plan", json={**plan, "auto_update": True}).json()["plan"]
+    assert float(saved["balance_crc"]) == 2500 and float(saved["balance_usd"]) == 41
+    assert saved["balance_as_of"] == "2026-09-25" and float(saved["annual_rate_crc"]) == 35.88
+    assert float(saved["monthly_payment_crc"]) == 700
+
+    made = client.post("/api/payments", json={"card_id": card["id"], "amount": "6", "currency": "USD", "date": "2026-09-28"}).json()
+    now = client.get(f"/api/cards/{card['id']}/payoff-plan").json()["plan"]
+    assert float(now["balance_usd"]) == 35 and now["balance_as_of"] == "2026-09-28"
+
+    client.delete(f"/api/payments/{made['id']}")
+    back = client.get(f"/api/cards/{card['id']}/payoff-plan").json()["plan"]
+    assert float(back["balance_usd"]) == 41 and back["balance_as_of"] == "2026-09-25"
+
+
+def test_payments_list_filters_by_card(client):
+    card = _upload_with_card(client)
+    other = client.post("/api/cards", json={"name": "Other", "last_four": "9999", "color": "#000000"}).json()
+    client.post("/api/payments", json={"card_id": card["id"], "amount": "10", "currency": "CRC", "date": "2026-10-01"})
+    client.post("/api/payments", json={"card_id": other["id"], "amount": "2", "currency": "USD", "date": "2026-10-02"})
+    assert len(client.get("/api/payments?limit=500").json()) == 2
+    assert [p["currency"] for p in client.get(f"/api/payments?card_id={other['id']}").json()] == ["USD"]
+
+
+# ---- Banco de Costa Rica (BCR) ------------------------------------------------
+
+from datetime import date
+
+from statement_fixtures import BCR_TEXT
+
+
+def test_bcr_parses_totals_and_movements():
+    (st,) = sp.parse_text(BCR_TEXT)
+    assert st.bank == "BCR" and st.card_last4s == ["9999"] and st.account_last4 == "1111"
+    assert st.status == "ok", st.warnings
+    assert st.period == "2026-11" and st.cut_date == date(2026, 11, 6)
+    assert st.cash_due_date == date(2026, 11, 21) and st.min_due_date == date(2026, 12, 5)
+    assert (st.limit_currency, st.credit_limit, st.available) == ("CRC", Decimal("50000.00"), Decimal("37700.00"))
+    crc = st.amounts["CRC"]
+    assert crc["min_payment"] == Decimal("1500.00") and crc["cash_payment"] == Decimal("12250.00")
+    assert crc["closing_balance"] == Decimal("12300.00") and crc["apr"] == Decimal("32.50")
+    assert [(m.kind, m.merchant, m.amount) for m in st.movements] == [
+        ("payment", "PAGO CANAL DIGITAL", Decimal("1000.00")),
+        ("purchase", "SUPERMERCADO UNO SAN JOSE", Decimal("2500.00")),
+        ("purchase", "FARMACIA DOS CARTAGO", Decimal("500.00")),
+    ]
+
+
+def test_bcr_missing_purchase_line_is_flagged():
+    (st,) = sp.parse_text(BCR_TEXT.replace("04/11/26 FARMACIA DOS CARTAGO CR  /  188 500.0000000002\n", ""))
+    assert st.status == "needs_review"
+    assert any("Purchase lines add up" in w for w in st.warnings)
+
+
+def test_bcr_import_creates_card_and_transactions_once(client):
+    from backend import models, statements
+    from backend.database import SessionLocal
+    db = SessionLocal()
+    try:
+        rows, added = statements.import_pdf_with_transactions(db, make_pdf(BCR_TEXT))
+        assert added == 3 and rows[0].card.last_four == "9999"
+        assert rows[0].card.credit_limit_crc == Decimal("50000.00")
+        _, again = statements.import_pdf_with_transactions(db, make_pdf(BCR_TEXT))
+        assert again == 0 and db.query(models.Transaction).count() == 3
+    finally:
+        db.close()
+
+
+# ---------------------------------------------------------------------------
+# BAC debit / savings account statements
+# ---------------------------------------------------------------------------
+
+def _debit_pdf(text=None):
+    from statement_fixtures import DEBIT_TEXT
+    return make_pdf(text or DEBIT_TEXT, font="Courier")
+
+
+def test_debit_statement_columns_and_totals():
+    main, second = sp.parse_debit_pdf(_debit_pdf())
+    assert (main.account_last4, main.currency, main.brand, main.period) == ("2233", "CRC", "VISA", "2026-10")
+    assert main.status == "ok" and second.status == "ok"
+    assert [m.description for m in main.movements if m.is_credit] == ["PAGO EMPRESA SALARIO"]
+    assert main.movements[0].date.isoformat() == "2026-09-29"          # SEP line on an OCT statement
+    assert [m.is_credit for m in second.movements] == [True]
+
+
+def test_debit_statement_that_does_not_add_up_is_flagged():
+    from statement_fixtures import DEBIT_TEXT
+    main, _ = sp.parse_debit_pdf(_debit_pdf(DEBIT_TEXT.replace("5   60,500.00", "5   60,600.00")))
+    assert main.status == "needs_review" and "Debits read" in main.warnings[0]
+
+
+def test_upload_debit_statement_imports_spending_once(client):
+    # Already in the app from Gmail: the supermarket purchase, alerted a day earlier.
+    client.post("/api/cards", json={"name": "VISA Debito", "last_four": "9999", "color": "#112233"})
+    card_id = client.get("/api/cards").json()[0]["id"]
+    r = client.post("/api/transactions", json={"date": "2026-09-28", "amount": "2500.00", "currency": "CRC",
+                                               "commerce_name": "SUPER TEST", "card_id": card_id,
+                                               "transaction_type": "purchase"})
+    assert r.status_code in (200, 201), r.text
+
+    r = client.post("/api/statements/upload", files={"file": ("d.pdf", _debit_pdf(), "application/pdf")})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["statements"] == [] and body["transactions_added"] == 2
+    main = next(a for a in body["debit_accounts"] if a["account_last4"] == "2233")
+    # card payment + transfer to the person's own other account are not spending
+    assert (main["added"], main["already_had"], main["skipped_payments"], main["credits"]) == (2, 1, 2, 1)
+    assert main["card_name"] == "BAC VISA ••2233"
+
+    from backend import models
+    from backend.database import SessionLocal
+    db = SessionLocal()
+    try:
+        imported = db.query(models.Transaction).filter(models.Transaction.gmail_message_id.like("statement:debit:%")).all()
+        assert sorted(t.commerce_name for t in imported) == ["CAFE PRUEBA", "SINPE MOVIL Almuerzo"]
+        assert {t.card.card_type for t in imported} == {"debit"}
+    finally:
+        db.close()
+
+    again = client.post("/api/statements/upload", files={"file": ("d.pdf", _debit_pdf(), "application/pdf")}).json()
+    assert again["transactions_added"] == 0
+    assert client.get("/api/statements").json() == []      # never shows up as card debt
+
+
+def test_debit_account_that_does_not_add_up_imports_nothing(client):
+    from statement_fixtures import DEBIT_TEXT
+    pdf = _debit_pdf(DEBIT_TEXT.replace("5   60,500.00", "5   60,600.00"))
+    body = client.post("/api/statements/upload", files={"file": ("d.pdf", pdf, "application/pdf")}).json()
+    main = next(a for a in body["debit_accounts"] if a["account_last4"] == "2233")
+    assert main["status"] == "needs_review" and main["added"] == 0 and main["warnings"]

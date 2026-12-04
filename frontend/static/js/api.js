@@ -503,6 +503,19 @@ const AnalyticsAPI = {
     },
 
     /** What card debt costs per month, from imported statements. */
+    /** Spending habits for a range (CRC-equivalent) */
+    async getInsights(filters = {}) {
+        const params = new URLSearchParams();
+        if (filters.start_date) params.append('start_date', filters.start_date);
+        if (filters.end_date) params.append('end_date', filters.end_date);
+        // Thresholds behind small / frequent / recurring (see the Analytics "Adjust" panel)
+        ['small_threshold', 'frequent_min_visits', 'recurring_min_months', 'recurring_max_variation'].forEach(k => {
+            if (filters[k] !== undefined && filters[k] !== null) params.append(k, filters[k]);
+        });
+        const qs = params.toString();
+        return apiRequest(qs ? `/api/analytics/insights?${qs}` : '/api/analytics/insights');
+    },
+
     async getCostOfDebt() {
         return apiRequest('/api/analytics/cost-of-debt');
     },
@@ -656,7 +669,7 @@ const DebtAPI = {
     },
 
     async getPayments() {
-        return apiRequest('/api/payments');
+        return apiRequest('/api/payments?limit=1000');
     },
 
     /** @param {object} payment - {card_id, amount, currency, date, notes} */
@@ -678,7 +691,8 @@ const StatementsAPI = {
     /**
      * Upload a bank statement PDF
      * @param {File} file
-     * @returns {Promise<Array>} The statements read from it (one per card account)
+     * @returns {Promise<object>} { statements: [...] (credit card, one per account),
+     *   debit_accounts: [...] (a debit account statement), transactions_added }
      */
     async upload(file) {
         const body = new FormData();
@@ -692,6 +706,22 @@ const StatementsAPI = {
 
     async setPaid(id, paid) {
         return apiRequest(`/api/statements/${id}/paid`, { method: 'POST', body: JSON.stringify({ paid }) });
+    },
+};
+
+const SubscriptionsAPI = {
+    /** Tracked monthly payments (subscriptions, phone, rent...) */
+    async getAll() {
+        return apiRequest('/api/subscriptions?active_only=false');
+    },
+    async create(data) {
+        return apiRequest('/api/subscriptions', { method: 'POST', body: JSON.stringify(data) });
+    },
+    async update(id, data) {
+        return apiRequest(`/api/subscriptions/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+    },
+    async delete(id) {
+        return apiRequest(`/api/subscriptions/${id}`, { method: 'DELETE' });
     },
 };
 
@@ -771,6 +801,11 @@ const BudgetsAPI = {
 };
 
 const IncomeAPI = {
+    /** Logged income, newest first */
+    async list() {
+        return apiRequest('/api/income');
+    },
+
     /**
      * Log a received payment
      * @param {object} data - {date, amount, currency, description}
@@ -780,6 +815,11 @@ const IncomeAPI = {
             method: 'POST',
             body: JSON.stringify(data),
         });
+    },
+
+    /** Money that was owed arrived: it counts as income from today */
+    async receive(id) {
+        return apiRequest(`/api/income/${id}/received`, { method: 'POST' });
     },
 
     async delete(id) {
@@ -793,6 +833,7 @@ const IncomeAPI = {
 window.API = {
     Cards: CardsAPI,
     InstallmentPlans: InstallmentPlansAPI,
+    Subscriptions: SubscriptionsAPI,
     Accounts: AccountsAPI,
     Categories: CategoriesAPI,
     CategorizationRules: CategorizationRulesAPI,

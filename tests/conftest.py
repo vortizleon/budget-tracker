@@ -17,8 +17,10 @@ from backend.database import Base, engine
 
 @pytest.fixture
 def client():
-    # A fresh, empty database for every test, so tests can't affect each other.
+    # A fresh, empty database (and card terms file) for every test, so tests can't affect each other.
     Base.metadata.drop_all(bind=engine)
+    from backend import card_terms
+    card_terms.path().unlink(missing_ok=True)
     with TestClient(app) as c:  # runs startup -> creates tables
         yield c
 

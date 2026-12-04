@@ -118,6 +118,10 @@ class Transaction(Base):
 
     # Metadata
     is_reconciled = Column(Boolean, default=False)
+    # Charge that isn't the user's own spending (e.g. a card lent to family).
+    # It stays on the card and in the transaction list, but is left out of
+    # spending totals, budgets, forecasts and reports.
+    excluded = Column(Boolean, nullable=False, default=False)
     notes = Column(Text)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
@@ -270,6 +274,12 @@ class IncomeEntry(Base):
     amount = Column(DECIMAL(12, 2), nullable=False)
     currency = Column(String, nullable=False, default="CRC")  # "CRC" or "USD"
     description = Column(String)  # e.g. "1st payment"
+    # Money someone owes the person (e.g. family paying back a card purchase): shown as
+    # "to collect", not counted as income until it is marked received.
+    pending = Column(Boolean, nullable=False, default=False)
+    # On top of the regular salary (aguinaldo, bonus, stocks, money paid back): it doesn't
+    # replace the expected salary and isn't budgeted - it pays card debt first.
+    is_extra = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     def __repr__(self):
@@ -287,6 +297,10 @@ class BudgetSettings(Base):
     expected_monthly_income = Column(DECIMAL(12, 2), nullable=True)
     # Converts USD purchases/income into CRC for budget tracking.
     usd_to_crc_rate = Column(DECIMAL(10, 2), nullable=False, default=505)
+    # Count credit-card purchases by billing cycle instead of calendar month:
+    # month M gets the cycle that cuts in M (and is paid early in M+1), so
+    # "left to spend" includes what the next card payment will be.
+    cards_by_cycle = Column(Boolean, nullable=False, default=False)  # calendar month unless switched
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
 
@@ -312,6 +326,11 @@ class CardPayoffPlan(Base):
     # recent average (see payoff.py).
     monthly_spend_crc = Column(DECIMAL(12, 2), nullable=True)
     monthly_spend_usd = Column(DECIMAL(12, 2), nullable=True)
+
+    # Keep balance, rates and as-of date in step with the latest statement
+    # minus the payments logged since (see payoff.refresh_auto_plan). The
+    # payment and spending the user chose are never touched.
+    auto_update = Column(Boolean, nullable=False, default=False)
 
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 

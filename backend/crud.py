@@ -418,7 +418,9 @@ def create_transaction(db: Session, transaction: schemas.TransactionCreate) -> m
     """Create a new transaction. With no category given it is picked the way synced
     ones are: a matching categorization rule first, then the card's default category."""
     data = transaction.model_dump()
-    if data.get("category_id") is None:
+    if data.get("transaction_type") != "purchase":
+        data["category_id"] = None  # card payments / redemptions aren't spending
+    elif data.get("category_id") is None:
         category_id = match_category_rule(db, data.get("commerce_name"))
         if category_id is None and data.get("card_id") is not None:
             card = db.query(models.Card).filter(models.Card.id == data["card_id"]).first()

@@ -30,8 +30,8 @@ class EmailParser:
                 r'(?:comercio|commerce|merchant)[:\s]*([^\n<]+)',
             ],
             'card_last_four': [
-                # BAC format: "***********9682" or "****9682"
-                # Promerica format (2026): "****-****-****-2731"
+                # BAC format: "***********1234" or "****1234"
+                # Promerica format (2026): "****-****-****-1234"
                 r'\*[\*\-]*(\d{4})\b',
                 r'terminada en[:\s]*(\d{4})',
                 r'card ending[:\s]*(\d{4})',

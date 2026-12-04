@@ -13,7 +13,7 @@ from typing import Dict, List, Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from . import budgets, models, schemas, statement_parser
+from . import budgets, card_terms, models, schemas, statement_parser
 
 HISTORY_MONTHS = 12
 ZERO = Decimal(0)
@@ -259,10 +259,14 @@ def get_cost_of_debt(db: Session) -> schemas.CostOfDebt:
     statement_debt = paid_since = ZERO
     debt_crc = debt_usd = ZERO
     weighted_rate_num = ZERO
-    projected_interest = ZERO
+    projected_interest = interest_at_risk = ZERO
+    insurance_ahead = ZERO
     future_installments = ZERO
+    terms_by_st = {st.id: card_terms.terms_for_statement(st) for st in latest}
     for st in latest:
         pos = positions[st.id]
+        terms = terms_by_st[st.id]   # card_terms.toml, falling back to the statement
+        apr_c, apr_u = _d(terms.apr_crc), _d(terms.apr_usd)
         # What's owed now: the statement balance less payments since (never below zero).
         now_crc, now_usd = max(pos.balance_now_crc, ZERO), max(pos.balance_now_usd, ZERO)
         card_debt = now_crc + now_usd * rate
@@ -275,29 +279,49 @@ def get_cost_of_debt(db: Session) -> schemas.CostOfDebt:
         interest += card_interest
         insurance += _crc(st.insurance_crc, st.insurance_usd, rate)
         minimum += _crc(st.min_payment_crc, st.min_payment_usd, rate)
-        weighted_rate_num += (
-            now_crc * _d(st.apr_crc) + now_usd * rate * _d(st.apr_usd)
-        )
-        # A month of interest at today's balance (annual rate / 12) - it drops as you pay.
-        projected_interest += (now_crc * _d(st.apr_crc) + now_usd * rate * _d(st.apr_usd)) / 100 / 12
+        weighted_rate_num += now_crc * apr_c + now_usd * rate * apr_u
+        card_insurance = _crc(terms.insurance_crc, terms.insurance_usd, rate)
+        insurance_ahead += card_insurance
+        # Interest only runs on the statement amount left unpaid: a card paid in full
+        # (pay-in-full amount covered) costs nothing; new purchases are still in grace.
+        unpaid_crc = ZERO if pos.status == "paid" else pos.remaining_cash_crc
+        unpaid_usd = ZERO if pos.status == "paid" else pos.remaining_cash_usd
+        card_interest_now = (unpaid_crc * apr_c + unpaid_usd * rate * apr_u) / 100 / 12
+        projected_interest += card_interest_now
+        at_risk = (now_crc * apr_c + now_usd * rate * apr_u) / 100 / 12
+        interest_at_risk += at_risk
         for fl in st.financing_lines:
             if fl.installments_total and fl.installment_number and fl.installment_amount:
                 left = max(fl.installments_total - fl.installment_number, 0)
                 future_installments += fl.installment_amount * left * (rate if fl.currency == "USD" else 1)
         cards.append(schemas.CostOfDebtCard(
             name=(st.card.name if st.card else f"••••{st.account_last4}"),
+            card_id=st.card_id or 0,
             debt_crc=card_debt,
             interest_crc=card_interest,
-            apr_crc=st.apr_crc,
-            apr_usd=st.apr_usd,
+            apr_crc=terms.apr_crc,
+            apr_usd=terms.apr_usd,
+            status=pos.status,
+            cash_due_date=pos.cash_due_date,
+            unpaid_crc=unpaid_crc,
+            unpaid_usd=unpaid_usd,
+            interest_now_crc=card_interest_now,
+            insurance_crc=card_insurance,
+            terms_verified_on=terms.last_verified,
+            terms_source=terms.source,
+            installment_fee_pct=terms.installment_fee_pct,
+            installment_months=terms.installment_months,
+            next_balance_crc=now_crc,
+            next_balance_usd=now_usd,
+            interest_if_not_paid_crc=at_risk,
         ))
     cards.sort(key=lambda c: c.debt_crc, reverse=True)
 
     income = settings.expected_monthly_income
     monthly_cost = interest + insurance
     # Which currency's balance costs more per year (pay that one down first).
-    apr_crc = max((_d(s.apr_crc) for s in latest), default=ZERO)
-    apr_usd = max((_d(s.apr_usd) for s in latest), default=ZERO)
+    apr_crc = max((_d(t.apr_crc) for t in terms_by_st.values()), default=ZERO)
+    apr_usd = max((_d(t.apr_usd) for t in terms_by_st.values()), default=ZERO)
 
     return schemas.CostOfDebt(
         has_data=True,
@@ -320,6 +344,9 @@ def get_cost_of_debt(db: Session) -> schemas.CostOfDebt:
         monthly_income_crc=income,
         cost_share_of_income=(monthly_cost / income if income and income > 0 else None),
         projected_interest_crc=projected_interest,
+        forward_cost_crc=projected_interest + insurance_ahead,
+        insurance_ahead_crc=insurance_ahead,
+        interest_at_risk_crc=interest_at_risk,
         statement_debt_crc=statement_debt,
         paid_since_crc=paid_since,
         future_installments_crc=future_installments,

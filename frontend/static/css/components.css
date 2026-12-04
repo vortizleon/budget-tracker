@@ -185,6 +185,15 @@
     background-color: var(--bg-secondary);
 }
 
+/* Charges excluded from spending: still listed, but dimmed */
+.transaction-table-row.is-excluded {
+    opacity: 0.55;
+}
+
+.icon-btn.is-active {
+    background-color: var(--bg-secondary);
+}
+
 .transaction-date {
     font-size: 13px;
     color: var(--text-secondary);
@@ -548,4 +557,254 @@
 .statement-history-table td:nth-child(2),
 .statement-history-table th:nth-child(2) {
     text-align: left;
+}
+
+/* ============================================================================
+   Transactions: tabs by kind of movement (spending / card payments / income)
+   ============================================================================ */
+#view-transactions [hidden],
+#modal-transaction [hidden] { display: none !important; }
+
+.tx-tabs {
+    display: flex;
+    gap: 24px;
+    margin-bottom: 8px;
+    border-bottom: 1px solid var(--border-color);
+    overflow-x: auto;
+}
+.tx-tabs button {
+    padding: 10px 0;
+    margin-bottom: -1px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--text-secondary);
+    font: inherit;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.tx-tabs button:hover { color: var(--text-primary); }
+.tx-tabs button.active { color: var(--text-primary); border-bottom-color: var(--text-primary); font-weight: 600; }
+.tx-tabs button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+.tx-tab-hint {
+    font-size: 13px;
+    color: var(--text-tertiary);
+    margin-bottom: 16px;
+}
+
+/* Search + filters, always visible above the table */
+.tx-toolbar { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
+.tx-search {
+    display: flex; align-items: center; gap: 10px;
+    padding: 0 14px; height: 44px;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    cursor: text;
+}
+.tx-search:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 15%, transparent); }
+.tx-search svg { width: 18px; height: 18px; flex-shrink: 0; fill: none; stroke: var(--text-tertiary); stroke-width: 2; stroke-linecap: round; }
+.tx-search input { flex: 1; min-width: 0; border: none; outline: none; background: none; font: inherit; font-size: 15px; color: var(--text-primary); }
+.tx-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tx-filters .input { width: auto; padding: 6px 10px; font-size: 13px; }
+.tx-dates { display: flex; align-items: center; gap: 4px; color: var(--text-tertiary); }
+.tx-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-secondary); cursor: pointer; margin-left: 4px; }
+.tx-check input { accent-color: var(--primary); }
+
+/* Row actions: quiet monochrome icons */
+.transaction-actions .icon-btn { color: var(--text-tertiary); display: inline-grid; place-items: center; }
+.transaction-actions .icon-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.transaction-actions .icon-btn:hover { color: var(--text-primary); }
+.transaction-actions .tx-delete:hover { color: var(--danger); }
+.transaction-actions .icon-btn.is-active { color: var(--primary); }
+
+/* Columns per tab */
+.tx-layout-spending .transaction-table-row { grid-template-columns: 100px 2fr 1fr 1fr 130px 90px; }
+.tx-layout-payments .transaction-table-row { grid-template-columns: 100px 2fr 150px 1fr 130px 60px; }
+.tx-layout-all .transaction-table-row      { grid-template-columns: 100px 2fr 1fr 1fr 130px 140px 90px; }
+.tx-layout-income .transaction-table-row   { grid-template-columns: 100px 2fr 150px 60px; }
+
+.tx-title { min-width: 0; }
+.tx-sub {
+    display: block;
+    font-size: 12px;
+    color: var(--text-tertiary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.tx-amount { font-variant-numeric: tabular-nums; color: var(--text-primary); }
+.tx-amount.positive { color: var(--success); }
+.tx-na { color: var(--text-tertiary); padding-left: 12px; }
+
+.kind-badge {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.kind-purchase     { background: var(--bg-tertiary); color: var(--text-secondary); }
+.kind-card_payment { background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--primary); }
+.kind-redemption   { background: color-mix(in srgb, #A855F7 16%, transparent); color: #9333EA; }
+:root[data-theme="dark"] .kind-redemption { color: #C084FC; }
+:root[data-theme="dark"] .kind-card_payment { color: #A5B4FC; }
+
+/* Left accent so the kinds read apart at a glance in "All" */
+.kind-row-card_payment { box-shadow: inset 3px 0 0 var(--primary); }
+.kind-row-redemption   { box-shadow: inset 3px 0 0 #A855F7; }
+.kind-row-income       { box-shadow: inset 3px 0 0 var(--success); }
+
+/* ============================================================================
+   Categories: one card per category, rules visible and editable in place
+   ============================================================================ */
+.view-subtitle { font-size: 13.5px; color: var(--text-secondary); margin-top: 2px; }
+
+.cat-status {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 12px 16px; margin-bottom: var(--spacing-md); border-radius: 14px; font-size: 14px;
+    background: color-mix(in srgb, var(--warning) 12%, var(--bg-primary));
+    border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
+}
+.cat-status[hidden] { display: none; }
+.cat-status a { font-weight: 600; color: var(--text-primary); text-decoration: none; white-space: nowrap; }
+.cat-status a:hover { text-decoration: underline; }
+
+.cat-layout {
+    display: grid;
+    grid-template-columns: 240px 1fr;
+    gap: 24px;
+    align-items: start;
+}
+.cat-list {
+    display: flex;
+    flex-direction: column;
+    position: sticky;
+    top: 0;
+}
+.cat-list-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.cat-list-item:hover { background: var(--bg-tertiary); color: var(--text-primary); }
+.cat-list-item.active { background: var(--bg-primary); color: var(--text-primary); box-shadow: 0 0 0 1px var(--border-color); }
+.cat-list-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cat-list-count { font-size: 12px; color: var(--text-tertiary); }
+.cat-emoji { font-size: 16px; line-height: 1; }
+
+.cat-detail {
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    padding: 20px 24px;
+    min-width: 0;
+}
+.cat-detail-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+}
+.cat-detail-head h3 { font-size: 17px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.cat-detail-actions { display: flex; gap: 14px; }
+.link-btn {
+    border: none; background: none; padding: 0; font: inherit; font-size: 13px;
+    color: var(--text-secondary); cursor: pointer;
+}
+.link-btn:hover { color: var(--text-primary); text-decoration: underline; }
+.link-btn.danger:hover { color: var(--danger); }
+.cat-hint { font-size: 12.5px; color: var(--text-tertiary); margin-top: 6px; }
+
+.rule-form { display: flex; gap: 8px; }
+.rule-form select { flex: 0 0 auto; width: auto; }
+.rule-form input { flex: 1; min-width: 0; }
+
+.rule-list { list-style: none; margin-top: 16px; border-top: 1px solid var(--border-color); }
+.rule-list li {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 10px 2px;
+    border-bottom: 1px solid var(--border-color);
+    font-size: 14px;
+}
+.rule-type { width: 96px; flex-shrink: 0; font-size: 13px; color: var(--text-tertiary); }
+.rule-value { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--text-primary); }
+.rule-remove {
+    border: none; background: none; font: inherit; font-size: 12.5px; cursor: pointer;
+    color: var(--text-tertiary); opacity: 0; transition: opacity 0.15s ease;
+}
+.rule-list li:hover .rule-remove, .rule-remove:focus-visible { opacity: 1; }
+.rule-remove:hover { color: var(--danger); }
+.rule-empty { color: var(--text-tertiary); font-size: 13px; }
+
+@media (max-width: 860px) {
+    .cat-layout { grid-template-columns: 1fr; }
+    .cat-list { position: static; flex-direction: row; flex-wrap: wrap; }
+}
+
+
+/* Transactions: period picker */
+.tx-period { position: relative; display: inline-flex; align-items: center; gap: 2px; }
+.tx-filters .tx-period-btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    min-width: 150px; cursor: pointer; text-align: left; color: var(--text-primary);
+}
+.tx-period-btn svg { width: 15px; height: 15px; flex-shrink: 0; fill: none; stroke: var(--text-secondary); stroke-width: 2; stroke-linecap: round; }
+.tx-period-btn.is-set { border-color: var(--primary); }
+.tx-period-btn.is-set svg { stroke: var(--primary); }
+.tx-period-step {
+    width: 28px; height: 30px; border: none; border-radius: 6px; background: none;
+    color: var(--text-secondary); font-size: 18px; line-height: 1; cursor: pointer;
+}
+.tx-period-step:hover { background: var(--bg-tertiary); color: var(--text-primary); }
+
+.tx-period-pop {
+    position: absolute; top: calc(100% + 6px); left: 0; z-index: 50;
+    width: 320px; padding: 16px;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    box-shadow: var(--shadow-lg);
+}
+.tx-period-pop[hidden] { display: none; }
+.tx-period-presets { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 14px; border-bottom: 1px solid var(--border-color); }
+.tx-period-presets button,
+.tx-period-grid button {
+    border: 1px solid var(--border-color); border-radius: 999px; background: var(--bg-primary);
+    color: var(--text-primary); font: inherit; font-size: 13px; padding: 5px 11px; cursor: pointer;
+}
+.tx-period-presets button:hover,
+.tx-period-grid button:hover { border-color: var(--text-tertiary); }
+.tx-period-presets button.active,
+.tx-period-grid button.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+
+.tx-period-months { padding: 14px 0; border-bottom: 1px solid var(--border-color); }
+.tx-period-year { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.tx-period-year button { border: none; background: none; font-size: 18px; color: var(--text-secondary); cursor: pointer; padding: 0 8px; border-radius: 6px; }
+.tx-period-year button:hover { background: var(--bg-tertiary); color: var(--text-primary); }
+.tx-period-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.tx-period-grid button { border-radius: 8px; padding: 7px 0; text-transform: capitalize; }
+.tx-period-grid button.is-current:not(.active) { border-color: var(--primary); color: var(--primary); }
+
+.tx-period-range { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding-top: 14px; }
+.tx-period-range label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-secondary); }
+.tx-period-range .input { width: 100%; padding: 6px 8px; font-size: 13px; }
+.tx-period-range .btn { grid-column: 1 / -1; }
+
+@media (max-width: 640px) {
+    .tx-period-pop { position: fixed; left: 12px; right: 12px; top: auto; bottom: 12px; width: auto; }
 }
