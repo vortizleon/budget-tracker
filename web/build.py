@@ -22,8 +22,13 @@ Layout of OUT_DIR:
                            on any static server, `python -m http.server` included
     static/                frontend/static
     web/worker.js          the Web Worker that runs Python
-    py/backend/*.py        the backend, unchanged
-    py/manifest.json       which files the worker loads and which packages it installs
+    py/backend.zip         the backend, unchanged (one download instead of one per file)
+    py/wheels/*.whl        the pinned PyPI packages, fetched here once and checked against
+                           PyPI's SHA-256, so visitors never ask PyPI to resolve anything
+    py/manifest.json       which archive, packages and wheels the worker loads
+
+Wheels are cached in web/.wheel-cache/ (gitignored) between local builds; --no-wheels
+skips them and the worker falls back to installing the pins from PyPI (slower).
 """
 import argparse
 import hashlib
@@ -31,13 +36,15 @@ import json
 import os
 import re
 import shutil
+import urllib.request
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
 # Pyodide ships these already built for WebAssembly (their versions are Pyodide's).
 # pydantic: Pyodide 314.0.8 has 2.12.5 - 2.13.x needs a newer compiled pydantic-core.
-BUNDLED = ["pydantic", "lxml", "jinja2", "python-dateutil", "anyio", "micropip"]
+BUNDLED = ["pydantic", "jinja2", "python-dateutil", "anyio", "micropip"]
 
 # Not in requirements.txt but must match what pip resolves for it locally: micropip's own
 # pick was older and broke (fastapi 0.142's telemetry calls the newer opentelemetry API).
@@ -48,7 +55,7 @@ SKIP = {
     "uvicorn",                     # no server: the worker calls the app directly
     "alembic",                     # not imported by the app at runtime
     "google-auth", "google-auth-oauthlib", "google-auth-httplib2", "google-api-python-client",  # Gmail: stubbed
-    "pydantic", "lxml", "jinja2", "python-dateutil",   # BUNDLED
+    "pydantic", "jinja2", "python-dateutil",   # BUNDLED
 }
 
 
@@ -63,6 +70,41 @@ def requirement_pins():
         if name not in SKIP:
             pins.append(re.sub(r"\[.*?\]", "", line))
     return pins
+
+
+WHEEL_CACHE = ROOT / "web" / ".wheel-cache"
+
+
+def fetch_url(url: str) -> bytes:
+    with urllib.request.urlopen(url, timeout=60) as response:
+        return response.read()
+
+
+def fetch_wheels(pins, dest: Path, cache: Path = WHEEL_CACHE) -> list:
+    """Download the pure-Python wheel of each name==version pin into dest and return the
+    file names. Each file must match the SHA-256 PyPI publishes for it, cached or not."""
+    dest.mkdir(parents=True, exist_ok=True)
+    cache.mkdir(parents=True, exist_ok=True)
+    names = []
+    for pin in pins:
+        name, _, version = pin.partition("==")
+        if not version:
+            raise SystemExit(f"{pin}: the browser build needs exact pins (name==version)")
+        release = json.loads(fetch_url(f"https://pypi.org/pypi/{name}/{version}/json"))
+        wheels = [f for f in release["urls"] if f["packagetype"] == "bdist_wheel"
+                  and f["filename"].endswith("-none-any.whl")]
+        if not wheels:
+            raise SystemExit(f"{pin} has no pure-Python wheel on PyPI - it can't run in the browser")
+        info = wheels[0]
+        cached = cache / info["filename"]
+        data = cached.read_bytes() if cached.exists() else fetch_url(info["url"])
+        if hashlib.sha256(data).hexdigest() != info["digests"]["sha256"]:
+            cached.unlink(missing_ok=True)
+            raise SystemExit(f"{info['filename']}: SHA-256 doesn't match PyPI's - not shipping it")
+        cached.write_bytes(data)
+        (dest / info["filename"]).write_bytes(data)
+        names.append(info["filename"])
+    return names
 
 
 PASSWORD_SALT = "budget-tracker-web:"      # same prefix in webapp.js
@@ -96,7 +138,7 @@ def spa_views() -> list:
     return re.findall(r'"([a-z-]+)"', match.group(1))
 
 
-def build(out: Path, base: str, password: str = "") -> None:
+def build(out: Path, base: str, password: str = "", wheels: bool = True) -> None:
     if not (base.startswith("/") and base.endswith("/")):
         raise SystemExit("--base must start and end with '/', e.g. /budget-tracker/")
     if out.exists():
@@ -119,21 +161,25 @@ def build(out: Path, base: str, password: str = "") -> None:
     (out / "web").mkdir()
     shutil.copy2(ROOT / "web" / "worker.js", out / "web" / "worker.js")
 
-    files = []
-    for src in sorted((ROOT / "backend").glob("*.py")):
-        dest = out / "py" / "backend" / src.name
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dest)
-        files.append(f"backend/{src.name}")
-    manifest = {"bundled": BUNDLED, "packages": requirement_pins() + TRANSITIVE_PINS, "files": files}
+    files = [f"backend/{src.name}" for src in sorted((ROOT / "backend").glob("*.py"))]
+    (out / "py").mkdir()
+    with zipfile.ZipFile(out / "py" / "backend.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        for file in files:
+            archive.write(ROOT / file, file)
+    packages = requirement_pins() + TRANSITIVE_PINS
+    wheel_files = fetch_wheels(packages, out / "py" / "wheels") if wheels else []
+    manifest = {"bundled": BUNDLED, "packages": packages, "files": files, "archive": "py/backend.zip",
+                "wheels": [f"py/wheels/{name}" for name in wheel_files]}
     (out / "py" / "manifest.json").write_text(json.dumps(manifest, indent=2))
     print(f"Built {out} (base {base}{', password gate' if password else ''}): "
-          f"{len(files)} backend files, packages {manifest['packages']}")
+          f"{len(files)} backend files in one archive, packages {packages}"
+          + (f", {len(wheel_files)} wheels shipped" if wheels else ", wheels from PyPI at runtime"))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("out", type=Path)
     parser.add_argument("--base", default="/")
+    parser.add_argument("--no-wheels", action="store_true", help="don't ship wheels (the browser installs from PyPI)")
     args = parser.parse_args()
-    build(args.out.resolve(), args.base, os.environ.get("WEB_PASSWORD", ""))
+    build(args.out.resolve(), args.base, os.environ.get("WEB_PASSWORD", ""), wheels=not args.no_wheels)

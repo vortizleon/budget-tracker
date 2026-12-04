@@ -1524,7 +1524,9 @@
     <div id="toast-container" class="toast-container"></div>
 
     <!-- Scripts -->
-    <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+    <!-- ApexCharts 8.10.0 (pinned; v5+ is under ApexCharts' Community License, not MIT). async:
+         the app starts without waiting for it - renderChart() waits for it instead. -->
+    <script async id="apexcharts-script" src="https://cdn.jsdelivr.net/npm/apexcharts@8.10.0/dist/apexcharts.min.js"></script>
     <script src="/static/js/locales/es.js"></script>
     <script src="/static/js/i18n.js"></script>
     <script src="/static/js/utils.js"></script>

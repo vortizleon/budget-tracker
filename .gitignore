@@ -63,3 +63,6 @@ card_terms.toml.tmp
 
 # Local-only Claude notes
 CLAUDE.local.md
+
+# web/build.py: wheels downloaded from PyPI for the browser build
+web/.wheel-cache/
