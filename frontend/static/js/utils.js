@@ -392,3 +392,77 @@ function escapeHtml(text) {
 function safeColor(color, fallback = '#6B7280') {
     return /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(color || '') ? color : fallback;
 }
+
+
+// ============================================================================
+// Money inputs: thousands separators while typing ("4,070,000")
+// ============================================================================
+// Inputs marked data-money are text fields that show separators, but their
+// `.value` still reads as a plain number string ("4070000.5") and assigning a
+// number formats it - so code that does parseFloat(el.value) keeps working.
+
+const NATIVE_INPUT_VALUE = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+
+function formatMoneyText(raw) {
+    let clean = String(raw ?? '').replace(/[^\d.]/g, '');
+    const dot = clean.indexOf('.');
+    if (dot !== -1) clean = clean.slice(0, dot + 1) + clean.slice(dot + 1).replace(/\./g, '').slice(0, 2);
+    const [int, dec] = clean.split('.');
+    const intFmt = (int || (dec !== undefined ? '0' : '')).replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return dec !== undefined ? `${intFmt}.${dec}` : intFmt;
+}
+
+function upgradeMoneyInput(el) {
+    if (el._moneyInput) return;
+    el._moneyInput = true;
+    Object.defineProperty(el, 'value', {
+        configurable: true,
+        get() { return NATIVE_INPUT_VALUE.get.call(this).replace(/,/g, ''); },
+        set(v) {
+            const n = typeof v === 'number' ? String(Math.round(v * 100) / 100) : v;
+            NATIVE_INPUT_VALUE.set.call(this, formatMoneyText(n));
+        },
+    });
+    el.value = NATIVE_INPUT_VALUE.get.call(el);   // format the initial value
+    // Text fields drop type=number's min check - a required amount must be > 0.
+    const validate = () => {
+        if (!el.required) return;
+        const v = parseFloat(el.value);
+        el.setCustomValidity(el.value === '' || v > 0 ? '' : _t('Enter an amount greater than 0'));
+    };
+    el.addEventListener('input', validate);
+    validate();
+    // Reformat as the user types, keeping the caret after the same digit.
+    el.addEventListener('input', () => {
+        const shown = NATIVE_INPUT_VALUE.get.call(el);
+        const caret = el.selectionStart ?? shown.length;
+        const digitsBefore = shown.slice(0, caret).replace(/[^\d.]/g, '').length;
+        const next = formatMoneyText(shown);
+        if (next === shown) return;
+        NATIVE_INPUT_VALUE.set.call(el, next);
+        let pos = 0, seen = 0;
+        while (pos < next.length && seen < digitsBefore) {
+            if (/[\d.]/.test(next[pos])) seen++;
+            pos++;
+        }
+        el.setSelectionRange(pos, pos);
+    }, true);   // capture: runs before the field's own oninput recalculations
+}
+
+function upgradeMoneyInputs(root = document) {
+    root.querySelectorAll('input[data-money]').forEach(upgradeMoneyInput);
+}
+
+// Inputs rendered later (budget lines, modals) get upgraded as they appear.
+document.addEventListener('DOMContentLoaded', () => {
+    upgradeMoneyInputs();
+    new MutationObserver((mutations) => {
+        for (const m of mutations) {
+            m.addedNodes.forEach(n => {
+                if (n.nodeType !== 1) return;
+                if (n.matches?.('input[data-money]')) upgradeMoneyInput(n);
+                else upgradeMoneyInputs(n);
+            });
+        }
+    }).observe(document.body, { childList: true, subtree: true });
+});

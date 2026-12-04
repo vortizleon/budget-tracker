@@ -16,6 +16,23 @@ let allCards = [];
 // Initialization
 // ============================================================================
 
+// ============================================================================
+// Line icons (same style as the sidebar's): ICONS.trash etc. are inline SVG strings.
+// ============================================================================
+const ICONS = (() => {
+    const svg = (body) => `<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
+    return {
+        trash: svg('<path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/>'),
+        edit: svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/>'),
+        calendar: svg('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'),
+        plan: svg('<path d="M3 3v18h18"/><path d="M7 8l4 4 3-3 6 6"/><path d="M20 11v4h-4"/>'),
+        eye: svg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
+        eyeOff: svg('<path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-6.5 0-10-7-10-7a18.4 18.4 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="M1 1l22 22"/>'),
+        close: svg('<path d="M18 6 6 18M6 6l12 12"/>'),
+        card: svg('<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/>'),
+    };
+})();
+
 document.addEventListener('DOMContentLoaded', () => {
     initializeApp();
 });
@@ -23,7 +40,14 @@ document.addEventListener('DOMContentLoaded', () => {
 // Everything JS builds (views, charts, tooltips) is translated when it is rendered, so a
 // language change just re-renders the current view. (Not named "languagechange": browsers
 // fire a native event with that name when the preferred languages change.)
+// Browser tab title: Spanish "Planeador financiero", English "Budget Tracker".
+function updateDocumentTitle() {
+    document.title = I18N.lang() === 'es' ? 'Planeador financiero' : 'Budget Tracker';
+}
+updateDocumentTitle();
+
 window.addEventListener('i18n:change', () => {
+    updateDocumentTitle();
     closeModal();   // modal titles/labels are set when a modal opens
     updateThemeToggleIcon(document.documentElement.getAttribute('data-theme') === 'dark');
     setPrivacyMode(document.body.classList.contains('privacy-mode'));
@@ -34,7 +58,9 @@ async function initializeApp() {
     setupNavigation();
     initTheme();
     initPrivacyMode();
-    loadInitialData();
+    // Views render category/card dropdowns from this data - wait for it, or a direct
+    // load of /transactions shows every row as "Uncategorized / No card".
+    await loadInitialData();
     showView(viewFromPath(), { push: false });
     startGmailWatch();
 }
@@ -107,10 +133,12 @@ async function reconnectFromBanner() {
 // so a reload stays put. Keep VIEWS in sync with SPA_VIEWS in api.py.
 // ============================================================================
 
-const VIEWS = ['dashboard', 'budgets', 'transactions', 'analytics', 'forecast', 'categories', 'cards', 'debt', 'settings'];
+const VIEWS = ['dashboard', 'budgets', 'transactions', 'analytics', 'forecast', 'categories', 'cards', 'debt', 'installments', 'settings'];
 
 function viewFromPath() {
     const name = window.location.pathname.replace(/^\/+|\/+$/g, '');
+    // The demo filter hides the Debt section, so its URL lands on the dashboard.
+    if (name === 'debt' && document.documentElement.dataset.demo === 'nodebt') return 'dashboard';
     return VIEWS.includes(name) ? name : 'dashboard';
 }
 
@@ -186,7 +214,7 @@ function setPrivacyMode(hidden) {
     document.body.classList.toggle('privacy-mode', hidden);
 
     const btn = document.getElementById('privacy-toggle');
-    btn.textContent = hidden ? '🙈' : '👁️';
+    btn.innerHTML = hidden ? ICONS.eyeOff : ICONS.eye;
     btn.classList.toggle('active', hidden);
     btn.title = hidden ? _t('Show amounts') : _t('Hide amounts');
 
@@ -248,7 +276,9 @@ async function showView(viewName, { push = true } = {}) {
     document.querySelectorAll('.nav-link').forEach(link => {
         link.classList.remove('active');
     });
-    const activeLink = document.querySelector(`.nav-link[data-view="${viewName}"]`);
+    // Payments & plan and Tasa Cero are tabs of Cards, so Cards stays lit in the sidebar.
+    const navView = ['debt', 'installments'].includes(viewName) ? 'cards' : viewName;
+    const activeLink = document.querySelector(`.nav-link[data-view="${navView}"]`);
     if (activeLink) {
         activeLink.classList.add('active');
     }
@@ -269,14 +299,17 @@ async function showView(viewName, { push = true } = {}) {
         case 'debt':
             await loadDebt();
             break;
+        case 'installments':
+            await loadInstallmentsView();
+            break;
         case 'transactions':
             populateTransactionFilterOptions();
-            await loadTransactions();
+            await setTransactionsTab(transactionsTab);
             break;
         case 'analytics':
             // Default to the current month the first time; afterwards keep whatever range was picked.
             if (analyticsRangeInitialized) await loadAnalytics(currentAnalyticsFilters);
-            else await setAnalyticsPreset('month');
+            else await setAnalyticsPreset('30d');
             break;
         case 'forecast':
             await loadMonthForecast();
@@ -295,64 +328,85 @@ async function showView(viewName, { push = true } = {}) {
 // ============================================================================
 
 async function loadDashboard() {
-    try {
-        // Load dashboard summary
-        const summary = await API.Analytics.getDashboardSummary();
+    const now = new Date();
+    const dateLabel = now.toLocaleDateString(I18N.locale(), { weekday: 'long', day: 'numeric', month: 'long' });
+    document.getElementById('home-date').textContent = dateLabel.charAt(0).toUpperCase() + dateLabel.slice(1);
 
-        // Update summary cards
-        document.getElementById('summary-spent-crc').textContent = formatCurrency(summary.total_spent_crc, 'CRC');
-        document.getElementById('summary-spent-usd').textContent = formatCurrency(summary.total_spent_usd, 'USD');
-        document.getElementById('summary-transactions').textContent = summary.total_transactions;
-        document.getElementById('summary-cards').textContent = summary.active_cards;
+    // Each source is optional: a missing budget or forecast just leaves its figure blank.
+    const [summary, overview, forecast] = await Promise.all([
+        API.Analytics.getDashboardSummary().catch(() => null),
+        API.Budgets.getOverview(formatDateForInput(now).slice(0, 7)).catch(() => null),
+        API.Analytics.getMonthForecast().catch(() => null),
+    ]);
+    if (!summary) showNotification(_t('Failed to load dashboard data'), 'error');
 
-        document.getElementById('this-month-crc').textContent = formatCurrency(summary.this_month_spent_crc, 'CRC');
-        document.getElementById('this-month-usd').textContent = formatCurrency(summary.this_month_spent_usd, 'USD');
-        document.getElementById('uncategorized-count').textContent = summary.uncategorized_count;
-        document.getElementById('oldest-date').textContent = summary.oldest_transaction_date ? formatDate(summary.oldest_transaction_date) : '-';
+    const setText = (id, text) => { document.getElementById(id).textContent = text; };
+    const signed = (v) => `${v < 0 ? '-' : ''}${formatCurrency(v, 'CRC')}`;
 
-        document.getElementById('this-month-label').textContent =
-            `(${new Date().toLocaleString(I18N.locale(), { month: 'long', year: 'numeric' })})`;
-        document.getElementById('all-time-caption').textContent = summary.oldest_transaction_date
-            ? _t('(since {date})', { date: formatDate(summary.oldest_transaction_date) })
-            : '';
+    // Spent this month
+    if (summary) {
+        setText('home-spent-crc', formatCurrency(summary.this_month_spent_crc, 'CRC'));
+        const usd = parseFloat(summary.this_month_spent_usd);
+        setText('home-spent-usd', usd > 0 ? `+ ${formatCurrency(usd, 'USD')}` : '');
+    }
 
-        // Load recent transactions - excludes future-dated rows (e.g. an
-        // upcoming installment charge) since "recent" means already happened.
-        const today = formatDateForInput(new Date());
-        const response = await API.Transactions.getAll({ end_date: today, limit: 10 });
-        renderRecentTransactions(response.transactions || []);
+    // Left to spend - same formula as the Budgets view.
+    const leftEl = document.getElementById('home-left');
+    let left = null;
+    if (overview && parseFloat(overview.income_base) > 0) {
+        left = parseFloat(overview.income_base) - parseFloat(overview.total_spent)
+            - parseFloat(overview.unbudgeted_spent) - parseFloat(overview.total_debt)
+            - (parseFloat(overview.others_to_pay) || 0);
+        leftEl.textContent = signed(left);
+        const owed = parseFloat(overview.pending_income_crc) || 0;
+        setText('home-left-sub', owed > 0
+            ? _t('+ {amount} to collect', { amount: formatCurrency(owed, 'CRC') })
+            : _t('of {amount} income', { amount: formatCurrency(overview.income_base, 'CRC') }));
+    } else {
+        leftEl.textContent = '-';
+        setText('home-left-sub', _t('Log a paycheck in Budgets'));
+    }
+    leftEl.classList.toggle('negative', left !== null && left < 0);
 
-    } catch (error) {
-        console.error('Failed to load dashboard:', error);
-        showNotification(_t('Failed to load dashboard data'), 'error');
+    // Month-end projection
+    const projEl = document.getElementById('home-projected');
+    if (forecast) {
+        projEl.textContent = formatCurrency(forecast.projected_spend, 'CRC');
+        const daysLeft = forecast.days_in_month - forecast.days_elapsed;
+        setText('home-projected-sub', _t('{n} days left in the month', { n: daysLeft }));
+    } else {
+        projEl.textContent = '-';
+        setText('home-projected-sub', '');
+    }
+
+    // Tile hints
+    setText('hint-budgets', left !== null
+        ? _t('{amount} left this month', { amount: signed(left) }) : _t('Set up your budgets'));
+    const projLeft = forecast ? parseFloat(forecast.projected_left) : null;
+    setText('hint-forecast', projLeft === null || parseFloat(forecast.income_base) <= 0 ? ''
+        : projLeft >= 0 ? _t('On track to save {amount}', { amount: formatCurrency(projLeft, 'CRC') })
+        : _t('Heading {amount} over', { amount: formatCurrency(-projLeft, 'CRC') }));
+    document.getElementById('hint-forecast').classList.toggle('hint-warn', projLeft !== null && projLeft < 0);
+    setText('hint-transactions', summary ? _t('{n} recorded', { n: summary.total_transactions }) : '');
+    setText('hint-cards', summary ? _t('{n} active', { n: summary.active_cards }) : '');
+
+    // A to-do line only when something needs attention.
+    const todo = document.getElementById('home-todo');
+    const pending = summary ? summary.uncategorized_count : 0;
+    todo.hidden = !pending;
+    if (pending) {
+        todo.innerHTML = `<span>${escapeHtml(_t('{n} transactions need a category', { n: pending }))}</span>
+            <a href="/transactions" data-go="transactions">${escapeHtml(_t('Categorize'))} →</a>`;
     }
 }
 
-function renderRecentTransactions(transactions) {
-    const container = document.getElementById('recent-transactions');
-
-    if (transactions.length === 0) {
-        container.innerHTML = `<p class="empty-state-text">${_t('No transactions yet')}</p>`;
-        return;
-    }
-
-    container.innerHTML = transactions.map(t => `
-        <div class="transaction-item">
-            <div class="transaction-icon">${getCategoryIcon(t.category)}</div>
-            <div class="transaction-details">
-                <div class="transaction-merchant">${escapeHtml(t.commerce_name || _t('Unknown'))}</div>
-                <div class="transaction-meta">
-                    ${formatDate(t.date)} • ${t.category?.name ? escapeHtml(_tc(t.category.name)) : _t('Uncategorized')} • ${t.card?.name ? escapeHtml(t.card.name) : _t('No card')}
-                </div>
-            </div>
-            <div class="transaction-amount">
-                <div class="transaction-amount-value money-value ${t.transaction_type === 'purchase' ? 'negative' : 'positive'}">
-                    ${formatCurrency(t.amount, t.currency)}
-                </div>
-            </div>
-        </div>
-    `).join('');
-}
+// Home tiles and links navigate like the sidebar (no full page load).
+document.addEventListener('click', (e) => {
+    const link = e.target.closest('[data-go]');
+    if (!link || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    showView(link.dataset.go);
+});
 
 // ============================================================================
 // Budgets View
@@ -382,24 +436,48 @@ async function loadBudgets() {
     }
 }
 
+// Which dates the budgets count: card cycles (what gets paid next month) or calendar month.
+function renderBudgetWindow(o) {
+    const byCycle = !!o.settings.cards_by_cycle;
+    document.querySelectorAll('#budget-mode [data-mode]').forEach(b =>
+        b.classList.toggle('active', (b.dataset.mode === 'cycle') === byCycle));
+    const short = (d) => parseDate(d).toLocaleDateString(I18N.locale(), { day: 'numeric', month: 'short' });
+    const [y, m] = o.month.split('-').map(Number);
+    const monthLabel = new Date(y, m - 1, 1).toLocaleString(I18N.locale(), { month: 'long' });
+    const cycles = o.card_cycles || [];
+    let text;
+    if (byCycle && cycles.length) {
+        const ranges = [...new Set(cycles.map(c => `${short(c.start)} – ${short(c.end)}`))].join(', ');
+        text = _t('Counting credit cards by billing cycle ({ranges}) - what you pay next month. Debit, cash and cards without a cut day: all of {month}.', { ranges, month: monthLabel });
+    } else {
+        text = _t('Counting everything by calendar month: all purchases from {start} to {end}.', {
+            start: short(`${o.month}-01`), end: short(formatDateForInput(new Date(y, m, 0))) });
+    }
+    document.getElementById('budget-window').textContent = text;
+}
+
 function renderBudgetSummary(o) {
+    renderBudgetWindow(o);
     const crc = (v) => `<span class="money-value">${v < 0 ? '-' : ''}${formatCurrency(v, 'CRC')}</span>`;
     const received = parseFloat(o.income_received);
     const base = parseFloat(o.income_base);
     const debt = parseFloat(o.total_debt);
     const spent = parseFloat(o.total_spent) + parseFloat(o.unbudgeted_spent);
-    const left = base - spent - debt;
+    const others = parseFloat(o.others_to_pay) || 0;
+    const left = base - spent - debt - others;
+    const pendingIn = parseFloat(o.pending_income_crc) || 0;
 
     // Left to spend: income - spent - card debt.
     const leftEl = document.getElementById('budget-left');
     leftEl.textContent = `${left < 0 ? '-' : ''}${formatCurrency(left, 'CRC')}`;
     leftEl.classList.toggle('budget-over', left < 0);
-    const incomeLabel = received > 0 && received >= base ? _t('Income received') : _t('Expected income');
     document.getElementById('budget-equation').innerHTML = `
-        <div class="budget-eq-row"><span>${incomeLabel}</span>${crc(base)}</div>
-        <div class="budget-eq-row"><span>− ${_t('Spent so far')}</span>${crc(spent)}</div>
-        ${debt > 0 ? `<div class="budget-eq-row"><span>− ${_t('Card debt payment')}</span>${crc(debt)}</div>` : ''}
+        ${budgetIncomeRows(o, crc)}
+        ${budgetSpentRows(o, crc, spent)}
+        ${others > 0 ? budgetOthersRows(o, crc, others) : ''}
+        ${debt > 0 ? budgetDebtRows(o, crc, debt) : ''}
         <div class="budget-eq-row budget-eq-total"><span>= ${_t('Left to spend')}</span>${crc(left)}</div>
+        ${pendingIn > 0 ? `<div class="budget-eq-row budget-eq-pending"><span>${_t('+ {amount} to collect, then', { amount: crc(pendingIn) })}</span>${crc(left + pendingIn)}</div>` : ''}
     `;
 
     // Where income goes: locked + other budgets + debt + savings = income.
@@ -412,10 +490,11 @@ function renderBudgetSummary(o) {
         { label: `🔒 ${escapeHtml(lockedNames)}`, value: locked, cls: 'plan-locked' },
         { label: _t('Other budgets'), value: flexible, cls: 'plan-flexible',
           note: reduction > 0 ? _t('cut {pct}% for debt', { pct: reduction.toFixed(1) }) : '' },
-        { label: _t('Card debt'), value: debt, cls: 'plan-debt' },
+        { label: _t('Card debt'), value: parseFloat(o.debt_from_budgets) || 0, cls: 'plan-debt' },
         { label: _t('Savings (not budgeted)'), value: savings, cls: 'plan-savings' },
     ].filter(p => p.value > 0);
-    const total = Math.max(base, parts.reduce((a, p) => a + p.value, 0)) || 1;
+    const planBase = parseFloat(o.budget_base) || base;
+    const total = Math.max(planBase, parts.reduce((a, p) => a + p.value, 0)) || 1;
 
     document.getElementById('budget-plan-bar').innerHTML = parts.map(p =>
         `<span class="${p.cls}" style="width: ${p.value / total * 100}%" title="${p.label}"></span>`
@@ -425,9 +504,9 @@ function renderBudgetSummary(o) {
             <span class="budget-legend-swatch ${p.cls}"></span>
             <span class="budget-legend-label">${p.label}${p.note ? ` <span class="budget-legend-note">(${p.note})</span>` : ''}</span>
             ${crc(p.value)}
-            <span class="budget-legend-pct">${base > 0 ? Math.round(p.value / base * 100) : 0}%</span>
+            <span class="budget-legend-pct">${planBase > 0 ? Math.round(p.value / planBase * 100) : 0}%</span>
         </div>
-    `).join('');
+    `).join('') + budgetExtraIncomeNote(o, crc);
 
     const shortfall = parseFloat(o.debt_shortfall);
     const unbudgeted = parseFloat(o.unbudgeted);
@@ -436,54 +515,90 @@ function renderBudgetSummary(o) {
         : (unbudgeted < 0 ? `<span class="budget-over">${_t('Budgets add up to {amount} more than your income.', { amount: crc(-unbudgeted) })}</span>` : '');
 }
 
-// The month's payment plan per card (from the payoff plans). Shown on the Debt page.
-function renderBudgetDebt(o) {
-    const container = document.getElementById('budget-debt-list');
-    if (o.debt_lines.length === 0) {
-        container.innerHTML = `<p class="field-hint">${_t('No card debt this month. To plan paying one down, open Cards and click 💰 on the card.')}</p>`;
-        return;
-    }
+// What was really paid this month: the part that covered the statement's purchases
+// (already counted as spending) and the rest, which went to the old balance.
+function paidDebtRowHtml(d, currency, payment, rate) {
+    const c = currency.toLowerCase();
+    const covered = Math.min(parseFloat(d[`spend_${c}`]) || 0, payment);
+    const toDebt = payment - covered;
+    const money = (v, cur = currency) => `<span class="money-value">${formatCurrency(v, cur)}</span>`;
+    const name = currency === 'CRC' ? _t('Colones') : _t('Dollars');
+    let text = _t('You paid {amount} this month', { amount: money(payment) });
+    text += toDebt > 0.005
+        ? (covered > 0
+            ? _t('. {covered} covered purchases already counted as spending, so {amount} went to the old balance', { covered: money(covered), amount: money(toDebt) })
+            : _t(' - all of it went to the old balance'))
+        : _t(' - it only covered purchases already counted as spending');
+    if (currency === 'USD' && toDebt > 0.005) text += ` (${money(toDebt * rate, 'CRC')})`;
+    return `<div class="budget-debt-row"><strong>${name}:</strong> ${text}</div>`;
+}
 
-    const rate = parseFloat(o.settings.usd_to_crc_rate);
-    container.innerHTML = o.debt_lines.map(d => {
-        const rows = ['CRC', 'USD'].map(currency => {
-            const c = currency.toLowerCase();
-            const payment = parseFloat(d[`payment_${c}`]);
-            if (!(payment > 0)) return '';
-            const totalCharges = parseFloat(d[`spend_${c}`]);
-            const cuotas = parseFloat(d[`installments_${c}`]);
-            const usual = totalCharges - cuotas;
-            const charges = Math.min(totalCharges, payment);
-            const toDebt = payment - charges;
-            const money = (v, cur = currency) => `<span class="money-value">${formatCurrency(v, cur)}</span>`;
-            const name = currency === 'CRC' ? _t('Colones') : _t('Dollars');
-            const covers = [];
-            if (usual > 0) covers.push(currency === 'CRC'
-                ? _t('{amount} for your usual colón purchases on this card (monthly average)', { amount: money(usual) })
-                : _t('{amount} for your usual dollar purchases on this card (monthly average)', { amount: money(usual) }));
-            if (cuotas > 0) covers.push(_t("{amount} for this month's Tasa Cero cuotas", { amount: money(cuotas) }));
-            let text = _t('You pay {amount}', { amount: money(payment) });
-            if (charges > 0) {
-                text += toDebt > 0
-                    ? _t('. First {covers}, so {amount} is left to pay down the old balance', { covers: covers.join(' + '), amount: money(toDebt) })
-                    : _t(', but it only covers {covers} - nothing is left to pay down the old balance', { covers: covers.join(' + ') });
-            } else {
-                text += _t(' - all of it pays down the old balance');
-            }
-            if (currency === 'USD' && toDebt > 0) text += ` (${money(toDebt * rate, 'CRC')})`;
-            return `<div class="budget-debt-row"><strong>${name}:</strong> ${text}</div>`;
-        }).join('');
-        return `
-            <div class="budget-debt-card">
-                <div class="budget-debt-header">
-                    <strong>💳 ${escapeHtml(d.card_name)}</strong>
-                    <span><span class="budget-debt-amount money-value">${formatCurrency(d.amount, 'CRC')}</span> ${_t('toward old debt')}</span>
-                    <button type="button" class="btn btn-secondary btn-sm" onclick="showPayoffPlan(${d.card_id})">${_t('Edit plan')}</button>
-                </div>
-                ${rows}
+// The month's payment plan for one card (from its payoff plan): how the payment splits
+// between covering usual purchases/cuotas and paying down the old balance.
+function debtPlanRowsHtml(d, rate) {
+    return ['CRC', 'USD'].map(currency => {
+        const c = currency.toLowerCase();
+        const payment = parseFloat(d[`payment_${c}`]);
+        if (!(payment > 0)) return '';
+        if (d.source === 'paid') return paidDebtRowHtml(d, currency, payment, rate);
+        const totalCharges = parseFloat(d[`spend_${c}`]);
+        const cuotas = parseFloat(d[`installments_${c}`]);
+        const usual = totalCharges - cuotas;
+        const charges = Math.min(totalCharges, payment);
+        const toDebt = payment - charges;
+        const money = (v, cur = currency) => `<span class="money-value">${formatCurrency(v, cur)}</span>`;
+        const name = currency === 'CRC' ? _t('Colones') : _t('Dollars');
+        const covers = [];
+        if (usual > 0) covers.push(currency === 'CRC'
+            ? _t('{amount} for your usual colón purchases on this card (monthly average)', { amount: money(usual) })
+            : _t('{amount} for your usual dollar purchases on this card (monthly average)', { amount: money(usual) }));
+        if (cuotas > 0) covers.push(_t("{amount} for this month's Tasa Cero cuotas", { amount: money(cuotas) }));
+        let text = _t('You pay {amount}', { amount: money(payment) });
+        if (charges > 0) {
+            text += toDebt > 0
+                ? _t('. First {covers}, so {amount} is left to pay down the old balance', { covers: covers.join(' + '), amount: money(toDebt) })
+                : _t(', but it only covers {covers} - nothing is left to pay down the old balance', { covers: covers.join(' + ') });
+        } else {
+            text += _t(' - all of it pays down the old balance');
+        }
+        if (currency === 'USD' && toDebt > 0) text += ` (${money(toDebt * rate, 'CRC')})`;
+        return `<div class="budget-debt-row"><strong>${name}:</strong> ${text}</div>`;
+    }).join('');
+}
+
+// Money owed to the person (not income yet): listed under the month's income with a
+// "Received" button that turns it into income from today.
+function renderPendingIncome(o) {
+    const el = document.getElementById('pending-income-list');
+    const list = o.pending_income || [];
+    el.hidden = !list.length;
+    if (!list.length) return;
+    el.innerHTML = `<div class="pending-income-head">${_t('To collect')}
+            <span class="money-value">${formatCurrency(o.pending_income_crc, 'CRC')}</span></div>
+        ${list.map(e => `
+        <div class="plan-item">
+            <div class="plan-info">
+                <strong>${escapeHtml(e.description || _t('Owed to you'))}</strong>
+                <span class="plan-meta">
+                    ${_t('since {date}', { date: formatDate(e.date) })} -
+                    <span class="money-value">${formatCurrency(e.amount, e.currency)}</span>
+                </span>
             </div>
-        `;
-    }).join('') + `<p class="field-hint">${_t('Your usual purchases and cuotas are already counted in your category budgets, so here only the part of the payment that pays down the old balance counts as debt.')}</p>`;
+            <button type="button" class="btn btn-secondary btn-sm" onclick="receivePendingIncome(${e.id})">${_t('Received')}</button>
+            <button type="button" class="icon-btn" onclick="deleteIncome(${e.id})" title="${_t('Delete')}" aria-label="${_t('Delete')}">${ICONS.trash}</button>
+        </div>`).join('')}`;
+}
+
+async function receivePendingIncome(incomeId) {
+    try {
+        await API.Income.receive(incomeId);
+        showNotification(_t('Marked as received - it now counts as income this month'), 'success');
+        if (currentView === 'transactions') await loadIncomeList();
+        else await showView(currentView);
+    } catch (error) {
+        console.error('Failed to mark income received:', error);
+        showNotification(_t('Failed: {error}', { error: _t(error.message) }), 'error');
+    }
 }
 
 function renderIncomeEntries(o) {
@@ -496,23 +611,24 @@ function renderIncomeEntries(o) {
     expectedInput.value = o.settings.expected_monthly_income ? parseFloat(o.settings.expected_monthly_income) : '';
     rateInput.value = parseFloat(o.settings.usd_to_crc_rate);
 
+    renderPendingIncome(o);
     const container = document.getElementById('income-entries-list');
     if (o.income_entries.length === 0) {
-        container.innerHTML = `<p class="empty-state-text">${_t('No payments logged this month yet - click "+ Add Payment" when you get paid.')}</p>`;
+        container.innerHTML = `<p class="empty-state-text">${_t('No income logged this month yet - click "+ Add Income" when you get paid.')}</p>`;
         return;
     }
 
     container.innerHTML = o.income_entries.map(e => `
         <div class="plan-item">
             <div class="plan-info">
-                <strong>${escapeHtml(e.description || _t('Payment'))}</strong>
+                <strong>${escapeHtml(e.description || _t('Payment'))}</strong>${e.is_extra ? ` <span class="badge badge-pending">${_t('Extra')}</span>` : ''}
                 <span class="plan-meta">
                     ${formatDate(e.date)} -
                     <span class="money-value">${formatCurrency(e.amount, e.currency)}</span>
                     ${e.currency === 'USD' ? `(<span class="money-value">${formatCurrency(e.amount_crc, 'CRC')}</span>)` : ''}
                 </span>
             </div>
-            <button type="button" class="icon-btn" onclick="deleteIncome(${e.id})" title="${_t('Delete payment')}">🗑️</button>
+            <button type="button" class="icon-btn" onclick="deleteIncome(${e.id})" title="${_t('Delete payment')}" aria-label="${_t('Delete payment')}">${ICONS.trash}</button>
         </div>
     `).join('');
 }
@@ -560,8 +676,8 @@ function renderBudgetLines(o) {
                         <span class="budget-input-suffix">%</span>
                     </span>
                     <span class="budget-amount-wrap">
-                        <input type="number" class="input budget-input money-value ${l.anchor === 'amount' ? 'anchored' : ''}"
-                            value="${planned}" min="0" step="1000"
+                        <input type="text" inputmode="decimal" autocomplete="off" data-money class="input budget-input money-value ${l.anchor === 'amount' ? 'anchored' : ''}"
+                            value="${planned}"
                             title="${l.anchor === 'amount' ? _t('Fixed amount - stays the same when income changes') : _t('Calculated from the %')}"
                             onchange="updateBudget(${l.category_id}, 'amount', this.value)">
                         ${reduced && !l.is_protected
@@ -575,7 +691,7 @@ function renderBudgetLines(o) {
                         </span>
                         <span class="budget-bar"><span class="budget-fill ${fillClass}" style="width: ${Math.min(ratio, 1) * 100}%"></span></span>
                     </span>
-                    <button type="button" class="icon-btn" onclick="deleteBudget(${l.id})" title="${_t('Remove budget')}">🗑️</button>
+                    <button type="button" class="icon-btn" onclick="deleteBudget(${l.id})" title="${_t('Remove budget')}" aria-label="${_t('Remove budget')}">${ICONS.trash}</button>
                 </div>
             `;
         }).join('');
@@ -652,6 +768,100 @@ async function resetBudgetsToSuggested() {
     }
 }
 
+// "Spent" in the left-to-spend equation. By billing cycle, card purchases are the
+// cycle each card cuts this month (what its next payment will be), one line per card.
+function budgetSpentRows(o, crc, spent) {
+    const cycles = o.card_cycles || [];
+    if (!o.settings.cards_by_cycle || !cycles.length) {
+        return `<div class="budget-eq-row"><span>− ${_t('Spent so far')}</span>${crc(spent)}</div>`;
+    }
+    const short = (d) => parseDate(d).toLocaleDateString(I18N.locale(), { day: 'numeric', month: 'short' });
+    const [y, m] = o.month.split('-').map(Number);
+    const monthName = (yy, mm) => new Date(yy, mm - 1, 1).toLocaleString(I18N.locale(), { month: 'long' });
+    const cardRows = cycles.map(c => {
+        const note = c.due_date ? _t('paid {date}', { date: short(c.due_date) }) : (c.is_open ? _t('in progress') : _t('closed'));
+        return `<div class="budget-eq-row budget-eq-sub">
+            <span>${escapeHtml(c.card_name)} <span class="budget-eq-note">${short(c.start)} – ${short(c.end)} · ${note}</span></span>
+            ${crc(parseFloat(c.spent))}</div>`;
+    }).join('');
+    return `
+        <div class="budget-eq-row"><span>− ${_t('Credit cards (what you pay in {month})', { month: monthName(y, m + 1) })}</span>${crc(parseFloat(o.spent_by_cycle))}</div>
+        ${cardRows}
+        <div class="budget-eq-row"><span>− ${_t('Other spending in {month}', { month: monthName(y, m) })}</span>${crc(parseFloat(o.spent_by_month))}</div>`;
+}
+
+// Income at the top of "left to spend": the salary (expected until it all arrives)
+// and, separately, the extra money on top of it.
+function budgetIncomeRows(o, crc) {
+    const regular = parseFloat(o.regular_received) || 0;
+    const expected = parseFloat(o.settings.expected_monthly_income) || 0;
+    const extra = parseFloat(o.extra_received) || 0;
+    const salary = Math.max(regular, expected);
+    const missing = Math.max(expected - regular, 0);
+    let rows = `<div class="budget-eq-row"><span>${missing > 0
+        ? `${_t('Salary')} <span class="budget-eq-note">${regular > 0
+            ? _t('{received} received, {missing} still to come', { received: formatCurrency(regular, 'CRC'), missing: formatCurrency(missing, 'CRC') })
+            : _t('expected, not received yet')}</span>`
+        : _t('Salary received')}</span>${crc(salary)}</div>`;
+    if (extra > 0) {
+        const names = (o.income_entries || []).filter(e => e.is_extra).map(e => escapeHtml(e.description || _t('Extra'))).join(', ');
+        rows += `<div class="budget-eq-row"><span>+ ${_t('Extra income')} <span class="budget-eq-note">${names}</span></span>${crc(extra)}</div>`;
+    }
+    return rows;
+}
+
+// Charges for someone else (excluded from spending): not budgets, but the card still
+// has to be paid - so they come out of what is left.
+function budgetOthersRows(o, crc, others) {
+    const short = (d) => parseDate(d).toLocaleDateString(I18N.locale(), { day: 'numeric', month: 'short' });
+    const rows = (o.card_cycles || []).filter(c => parseFloat(c.others) > 0).map(c => `
+        <div class="budget-eq-row budget-eq-sub">
+            <span>${escapeHtml(c.card_name)} <span class="budget-eq-note">${c.due_date ? _t('paid {date}', { date: short(c.due_date) }) : ''}</span></span>
+            ${crc(parseFloat(c.others))}</div>`).join('');
+    return `<div class="budget-eq-row"><span>− ${_t('Charges for someone else (still paid)')}</span>${crc(others)}</div>${rows}`;
+}
+
+// Income above the expected one (bonus, stocks): where it went.
+function budgetExtraIncomeNote(o, crc) {
+    const extra = parseFloat(o.extra_income) || 0;
+    if (extra <= 0) return '';
+    const toDebt = parseFloat(o.debt_from_extra) || 0;
+    return `<p class="field-hint budget-extra-note">${toDebt > 0
+        ? _t('Budgets use your regular income ({base}). The extra {extra} this month (bonus, stocks...) paid {debt} of card debt first, so the budgets only shrink for what it did not cover.', { base: crc(parseFloat(o.budget_base)), extra: crc(extra), debt: crc(toDebt) })
+        : _t('Budgets use your regular income ({base}). The extra {extra} this month (bonus, stocks...) is not budgeted - it is in what is left to spend.', { base: crc(parseFloat(o.budget_base)), extra: crc(extra) })}</p>`;
+}
+
+// Card debt in "Left to spend": one row per card saying where its amount comes from
+// (what was really paid toward the old balance, or the payoff plan), and a fold that
+// explains the split of each payment.
+function budgetDebtRows(o, crc, debt) {
+    const rate = parseFloat(o.settings.usd_to_crc_rate) || 0;
+    const lines = o.debt_lines || [];
+    const rows = lines.map(d => `<div class="budget-eq-row budget-eq-sub">
+            <span>${escapeHtml(d.card_name)} <span class="budget-eq-note">${d.source === 'paid'
+                ? _t('paid this month toward the old balance') : _t('from its payoff plan')}</span></span>
+            ${crc(parseFloat(d.amount))}</div>`).join('');
+    return `
+        <div class="budget-eq-row"><span>− ${_t('Card debt (old balances)')}</span>${crc(debt)}</div>
+        ${rows}
+        <details class="budget-debt-why">
+            <summary>${_t('Where does this come from?')}</summary>
+            <p>${_t('Card purchases already count as spending above, so paying them is not counted twice. This line is only the money that goes to balances from before: what you paid this month beyond the purchases of the statement you paid (old debt, interest, insurance), or the payment in the card\'s payoff plan if that is more. Extra income (bonus, stocks) covers it first; only what is left makes budgets without a 🔒 shrink.')}</p>
+            ${lines.map(d => `<div class="budget-debt-card"><div class="budget-debt-card-name">${escapeHtml(d.card_name)}</div>${debtPlanRowsHtml(d, rate)}</div>`).join('')}
+            <a href="/debt" data-go="debt" class="budget-debt-link">${_t('See payments & plan')} →</a>
+        </details>`;
+}
+
+async function saveCardsByCycle(on) {
+    try {
+        await API.Budgets.updateSettings({ cards_by_cycle: on });
+        await loadBudgets();
+    } catch (error) {
+        console.error('Failed to save budget settings:', error);
+        showNotification(_t('Failed to save settings: {error}', { error: _t(error.message) }), 'error');
+    }
+}
+
 async function saveBudgetSettings() {
     const expected = document.getElementById('budget-expected-income').value;
     const rate = parseFloat(document.getElementById('budget-usd-rate').value);
@@ -689,7 +899,7 @@ function showIncomeModal() {
     document.getElementById('income-date').value = today.startsWith(month) ? today : `${month}-01`;
 
     const count = currentBudgetOverview ? currentBudgetOverview.income_entries.length : 0;
-    document.getElementById('income-description').value = _t('{ordinal} payment', { ordinal: ordinal(count + 1) });
+    document.getElementById('income-description').value = _t('{ordinal} paycheck', { ordinal: ordinal(count + 1) });
 
     document.getElementById('modal-overlay').style.display = 'block';
     document.getElementById('modal-income').style.display = 'block';
@@ -703,30 +913,38 @@ async function saveIncome(event) {
         amount: parseFloat(document.getElementById('income-amount').value),
         currency: document.getElementById('income-currency').value,
         description: document.getElementById('income-description').value || null,
+        pending: document.getElementById('income-pending').checked,
+        // Money owed back is never salary.
+        is_extra: document.getElementById('income-extra').checked || document.getElementById('income-pending').checked,
     };
 
     try {
         await API.Income.create(data);
         closeModal();
-        showNotification(_t('Payment added'), 'success');
-        // Jump to the month the payment landed in so it's visible.
+        showNotification(data.pending ? _t('Added to "to collect"') : _t('Income added'), 'success');
+        if (currentView === 'transactions') {
+            await loadIncomeList();
+            return;
+        }
+        // Jump to the month the income landed in so it's visible.
         document.getElementById('budget-month').value = data.date.slice(0, 7);
         await loadBudgets();
     } catch (error) {
-        console.error('Failed to add payment:', error);
-        showNotification(_t('Failed to add payment: {error}', { error: _t(error.message) }), 'error');
+        console.error('Failed to add income:', error);
+        showNotification(_t('Failed to add income: {error}', { error: _t(error.message) }), 'error');
     }
 }
 
 async function deleteIncome(incomeId) {
-    if (!confirm(_t('Delete this payment?'))) return;
+    if (!confirm(_t('Delete this income?'))) return;
 
     try {
         await API.Income.delete(incomeId);
-        await loadBudgets();
+        if (currentView === 'transactions') await loadIncomeList();
+        else await loadBudgets();
     } catch (error) {
-        console.error('Failed to delete payment:', error);
-        showNotification(_t('Failed to delete payment'), 'error');
+        console.error('Failed to delete income:', error);
+        showNotification(_t('Failed to delete income'), 'error');
     }
 }
 
@@ -736,8 +954,12 @@ async function deleteIncome(incomeId) {
 
 async function loadCards() {
     try {
-        const cards = await API.Cards.getAll();
+        const [cards, positions] = await Promise.all([
+            API.Cards.getAll(),
+            API.Debt.getPositions().catch(() => []),
+        ]);
         allCards = cards;
+        renderCardsDue(positions, cards);
         renderCards(cards);
     } catch (error) {
         console.error('Failed to load cards:', error);
@@ -746,8 +968,15 @@ async function loadCards() {
 }
 
 // ============================================================================
-// Debt view: where each card stands, report a payment, what the debt costs
+// Debt view: where each card stands (collapsible), its plan for the month,
+// payments (all or per card, colones / dollars), what the debt costs
 // ============================================================================
+
+const DEBT_OPEN_KEY = 'debtOpenCards';
+const debtState = {
+    positions: [], payments: [], lines: {}, plans: {}, rate: 0,
+    filter: { card: 'all', currency: 'all', period: 'all' },
+};
 
 async function loadDebt() {
     try {
@@ -760,11 +989,25 @@ async function loadDebt() {
             API.Statements.getAll().catch(() => []),
         ]);
         allCards = cards;
-        renderPositions(positions);
-        if (budgetOverview) renderBudgetDebt(budgetOverview);
+        const credit = cards.filter(c => c.card_type !== 'debit');
+        const plans = await Promise.all(credit.map(c => API.Cards.getPayoffPlan(c.id).catch(() => null)));
+
+        debtState.positions = positions;
+        debtState.payments = payments;
+        debtState.plans = Object.fromEntries(credit.map((c, i) => [c.id, plans[i]]));
+        debtState.lines = Object.fromEntries((budgetOverview ? budgetOverview.debt_lines : []).map(d => [d.card_id, d]));
+        debtState.rate = parseFloat((costOfDebt && costOfDebt.usd_to_crc_rate)
+            || (budgetOverview && budgetOverview.settings.usd_to_crc_rate) || 0);
+        if (debtState.filter.card !== 'all' && !cards.some(c => c.id === debtState.filter.card)) {
+            debtState.filter.card = 'all';
+        }
+
+        renderDebtSummary();
+        renderPositions();
         renderPaymentForm(cards);
-        renderPayments(payments);
+        renderPayments();
         renderCostOfDebt(costOfDebt);
+        setupInstallmentSim(costOfDebt);
         renderStatementHistory(statements);
     } catch (error) {
         console.error('Failed to load debt:', error);
@@ -772,53 +1015,182 @@ async function loadDebt() {
     }
 }
 
-function renderPositions(list) {
+const debtMoney = (v, cur) => `<span class="money-value">${formatCurrency(v, cur)}</span>`;
+const debtNum = (v) => parseFloat(v) || 0;
+
+// Both currencies stacked (₡ over $); only the ones that have something.
+function debtStack(crc, usd, zero = '—') {
+    const parts = [];
+    if (Math.abs(debtNum(crc)) >= 0.005) parts.push(`<span>${debtMoney(crc, 'CRC')}</span>`);
+    if (Math.abs(debtNum(usd)) >= 0.005) parts.push(`<span>${debtMoney(usd, 'USD')}</span>`);
+    return `<span class="dstack">${parts.length ? parts.join('') : `<span class="dmuted">${zero}</span>`}</span>`;
+}
+
+function debtDueText(p) {
+    if (p.status === 'paid') return `<span class="dok">${_t('Paid in full')}</span>`;
+    if (p.days_left == null) return '';
+    if (p.days_left < 0) return `<span class="dbad">${_t('Overdue since {date}', { date: formatDate(p.cash_due_date) })}</span>`;
+    const when = p.days_left === 0 ? _t('Due today') : _t('Due {date}', { date: formatDate(p.cash_due_date) });
+    const text = p.status === 'minimum_paid' ? `${when} · ${_t('minimum covered')}` : when;
+    return p.days_left <= 2 ? `<span class="dwarn">${text}</span>` : text;
+}
+
+// Totals across cards, at the top of the page.
+function renderDebtSummary() {
+    const el = document.getElementById('debt-summary');
+    const list = debtState.positions;
+    el.closest('.dsec').hidden = !list.length;
+    if (!list.length) return;
+    const rate = debtState.rate;
+    const sum = (key) => list.reduce((a, p) => a + Math.max(debtNum(p[key]), 0), 0);
+    const goal = list.reduce((a, p) => a + debtNum(p.cash_payment_crc) + debtNum(p.cash_payment_usd) * rate, 0);
+    const paid = sum('payments_since_crc') + sum('payments_since_usd') * rate;
+    const pct = goal > 0 ? Math.min(100, Math.round(paid / goal * 100)) : 0;
+    const owedCrc = sum('balance_now_crc'), owedUsd = sum('balance_now_usd');
+
+    const next = list.filter(p => p.status !== 'paid' && p.days_left != null)
+        .sort((a, b) => a.days_left - b.days_left)[0];
+    const stat = (label, value, hint = '') => `<div class="dstat">
+        <div class="dstat-label">${label}</div><div class="dstat-value">${value}</div>
+        ${hint ? `<div class="dstat-hint">${hint}</div>` : ''}</div>`;
+
+    el.innerHTML = [
+        stat(_t('Owed now'), debtStack(owedCrc, owedUsd, formatCurrency(0, 'CRC')),
+            owedUsd > 0 && rate ? `≈ ${debtMoney(owedCrc + owedUsd * rate, 'CRC')}` : ''),
+        stat(_t('Still to pay in full'), debtStack(sum('remaining_cash_crc'), sum('remaining_cash_usd'), _t('Nothing')),
+            goal > 0 ? _t('{pct}% of this cycle already paid', { pct }) : ''),
+        stat(_t('Paid since the statements'), debtStack(sum('payments_since_crc'), sum('payments_since_usd'), formatCurrency(0, 'CRC'))),
+        stat(_t('Next due'), next ? `<span class="dstat-text">${escapeHtml(next.card_name)}</span>` : `<span class="dstat-text">—</span>`,
+            next ? debtDueText(next) : _t('All cards paid in full')),
+    ].join('');
+}
+
+function debtOpenSet() {
+    try {
+        return new Set(JSON.parse(localStorage.getItem(DEBT_OPEN_KEY) || '[]'));
+    } catch (error) {
+        return new Set();
+    }
+}
+
+function rememberDebtCard(el) {
+    const open = debtOpenSet();
+    const id = Number(el.dataset.card);
+    if (el.open) open.add(id); else open.delete(id);
+    try { localStorage.setItem(DEBT_OPEN_KEY, JSON.stringify([...open])); } catch (error) { /* private mode */ }
+}
+
+function toggleAllDebtCards(open) {
+    document.querySelectorAll('#debt-positions details.drow').forEach(el => {
+        el.open = open;
+        rememberDebtCard(el);
+    });
+}
+
+function debtPlanBlock(cardId) {
+    const data = debtState.plans[cardId];
+    const line = debtState.lines[cardId];
+    if (!data) return '';
+    const plan = data.plan;
+    if (!plan) {
+        return `<div class="dplan dplan-empty">
+            <span class="dmuted">${_t('No payoff plan for this card yet.')}</span>
+            <button type="button" class="link-btn" onclick="showPayoffPlan(${cardId})">${_t('Create plan')}</button>
+        </div>`;
+    }
+    const canAuto = !!data.statement;
+    const rows = line ? debtPlanRowsHtml(line, debtState.rate)
+        : `<div class="budget-debt-row dmuted">${_t('This month the plan has nothing left over for the old balance.')}</div>`;
+    return `<div class="dplan">
+        <div class="dplan-head">
+            <div>
+                <div class="dplan-title">${_t('Plan this month')}</div>
+                ${line ? `<div class="dmuted">${debtMoney(line.amount, 'CRC')} ${_t('toward old debt')}</div>` : ''}
+            </div>
+            <button type="button" class="link-btn" onclick="showPayoffPlan(${cardId})">${_t('Edit plan')}</button>
+        </div>
+        ${rows}
+        <label class="switch-row switch-inline" title="${canAuto ? '' : _t('Upload a statement for this card to turn this on.')}">
+            <input type="checkbox" ${plan.auto_update ? 'checked' : ''} ${canAuto ? '' : 'disabled'} onchange="toggleAutoPlan(${cardId}, this.checked)">
+            <span class="switch" aria-hidden="true"></span>
+            <span>${_t('Update automatically')} <span class="dmuted">· ${plan.auto_update
+                ? _t('balance as of {date}', { date: formatDate(plan.balance_as_of) })
+                : _t('balance entered by hand on {date}', { date: formatDate(plan.balance_as_of) })}</span></span>
+        </label>
+    </div>`;
+}
+
+function renderPositions() {
     const el = document.getElementById('debt-positions');
-    if (!list.length) {
-        el.innerHTML = `<div class="debt-cost debt-cost-empty"><strong>${_t('Nothing to show yet')}</strong>
-            <span class="field-hint">${_t('Upload your credit card statements in Settings to see what you owe on each card.')}</span>
-            <a href="/settings" onclick="event.preventDefault(); showView('settings')">${_t('Go to Settings')}</a></div>`;
+    const list = debtState.positions;
+    // cards with a plan but no statement still get a row
+    const extra = Object.values(debtState.lines).filter(l => !list.some(p => p.card_id === l.card_id));
+    if (!list.length && !extra.length) {
+        el.innerHTML = `<div class="dempty"><strong>${_t('Nothing to show yet')}</strong>
+            <span class="dmuted">${_t('Upload your credit card statements from the Dashboard to see what you owe on each card.')}</span>
+            <a href="/" data-go="dashboard">${_t('Go to the Dashboard')}</a></div>`;
         return;
     }
-    const money = (v, cur) => `<span class="money-value">${formatCurrency(v, cur)}</span>`;
-    const row = (label, crc, usd, bold) => {
-        if (parseFloat(crc) === 0 && parseFloat(usd) === 0 && !bold) return '';
-        return `<tr${bold ? ' class="statement-row-strong"' : ''}><td>${label}</td><td>${money(crc, 'CRC')}</td><td>${money(usd, 'USD')}</td></tr>`;
+    const open = debtOpenSet();
+    const count = (cardId) => debtState.payments.filter(p => p.card_id === cardId).length;
+    const row = (label, crc, usd, cls = '') => {
+        if (debtNum(crc) === 0 && debtNum(usd) === 0 && !cls) return '';
+        return `<tr class="${cls}"><td>${label}</td><td>${debtMoney(crc, 'CRC')}</td><td>${debtMoney(usd, 'USD')}</td></tr>`;
     };
+    const summary = (id, name, sub, owedHtml) => `
+        <summary>
+            <span class="drow-title"><strong>${escapeHtml(name)}</strong><span class="drow-sub">${sub}</span></span>
+            <span class="drow-amount">${owedHtml}</span>
+            <span class="dchev" aria-hidden="true"></span>
+        </summary>`;
+
     el.innerHTML = list.map(p => {
-        const due = p.cash_due_date ? formatDate(p.cash_due_date) : '';
-        let chip;
-        if (p.status === 'paid') {
-            chip = `<span class="statement-badge ok">✓ ${_t('Paid in full')}</span>`;
-        } else if (p.status === 'minimum_paid') {
-            chip = `<span class="statement-badge review">${_t('Minimum covered - interest applies to the rest')}</span>`;
-        } else {
-            const late = p.days_left != null && p.days_left < 0;
-            chip = `<span class="statement-badge ${late ? 'bad' : 'review'}">${late
-                ? _t('Overdue since {date}', { date: due })
-                : _t('Pay by {date}', { date: due })}</span>`;
-        }
-        const togo = (p.status === 'paid') ? '' : `
-            ${row(_t('Still to pay in full'), p.remaining_cash_crc, p.remaining_cash_usd, true)}
+        const n = count(p.card_id);
+        const togo = p.status === 'paid' ? '' : `
+            ${row(_t('Still to pay in full'), p.remaining_cash_crc, p.remaining_cash_usd, 'strong')}
             ${p.status === 'unpaid' ? row(_t('Of that, the minimum'), p.remaining_min_crc, p.remaining_min_usd) : ''}`;
+        const due = debtDueText(p);
         return `
-        <div class="statement-item">
-            <div class="statement-head">
-                <strong>${escapeHtml(p.card_name)}</strong>
-                <span class="field-hint">${_t('{period} statement', { period: p.period })}</span>
-                ${chip}
+        <details class="drow" data-card="${p.card_id}" ${open.has(p.card_id) ? 'open' : ''} ontoggle="rememberDebtCard(this)">
+            ${summary(p.card_id, p.card_name, `${due}${due ? ' · ' : ''}${_t('{period} statement', { period: p.period })}`,
+                debtStack(Math.max(debtNum(p.balance_now_crc), 0), Math.max(debtNum(p.balance_now_usd), 0), formatCurrency(0, 'CRC')))}
+            <div class="drow-body">
+                <table class="dtable">
+                    <thead><tr><th></th><th>CRC</th><th>USD</th></tr></thead>
+                    <tbody>
+                    ${row(_t('Statement balance'), p.statement_balance_crc, p.statement_balance_usd)}
+                    ${row(_t('Paid since'), p.payments_since_crc, p.payments_since_usd)}
+                    ${row(_t('New purchases since'), p.purchases_since_crc, p.purchases_since_usd)}
+                    ${row(_t('Points redeemed (credited on the next statement)'), p.rewards_since_crc, p.rewards_since_usd)}
+                    ${row(_t('Owed now (estimate)'), p.balance_now_crc, p.balance_now_usd, 'strong')}
+                    ${togo}
+                    </tbody>
+                </table>
+                ${debtPlanBlock(p.card_id)}
+                <div class="drow-actions">
+                    <button type="button" class="link-btn" onclick="showCardPayments(${p.card_id})">${_tp(n, 'See {n} payment', 'See {n} payments')}</button>
+                    <button type="button" class="link-btn" onclick="openPaymentFormFor(${p.card_id})">${_t('Report a payment')}</button>
+                </div>
             </div>
-            <table class="statement-table">
-                <tr><th></th><th>CRC</th><th>USD</th></tr>
-                ${row(_t('Statement balance'), p.statement_balance_crc, p.statement_balance_usd)}
-                ${row(_t('Paid since'), p.payments_since_crc, p.payments_since_usd)}
-                ${row(_t('New purchases since'), p.purchases_since_crc, p.purchases_since_usd)}
-                ${row(_t('Points redeemed (credited on the next statement)'), p.rewards_since_crc, p.rewards_since_usd)}
-                ${row(_t('Owed now (estimate)'), p.balance_now_crc, p.balance_now_usd, true)}
-                ${togo}
-            </table>
-        </div>`;
-    }).join('');
+        </details>`;
+    }).join('') + extra.map(l => `
+        <details class="drow" data-card="${l.card_id}" ${open.has(l.card_id) ? 'open' : ''} ontoggle="rememberDebtCard(this)">
+            ${summary(l.card_id, l.card_name, _t('No statement yet'), debtStack(l.amount, 0))}
+            <div class="drow-body">${debtPlanBlock(l.card_id)}</div>
+        </details>`).join('');
+}
+
+async function toggleAutoPlan(cardId, on) {
+    const data = debtState.plans[cardId];
+    if (!data || !data.plan) return;
+    try {
+        await API.Cards.savePayoffPlan(cardId, { ...data.plan, auto_update: on });
+        showNotification(on ? _t('The plan now updates itself with every payment') : _t('Automatic updates off'), 'success');
+    } catch (error) {
+        console.error('Toggle auto plan failed:', error);
+        showNotification(_t('Failed: {error}', { error: _t(error.message) }), 'error');
+    }
+    await loadDebt();
 }
 
 function renderPaymentForm(cards) {
@@ -831,23 +1203,137 @@ function renderPaymentForm(cards) {
     if (!date.value) date.value = formatDateForInput(new Date());
 }
 
-function renderPayments(list) {
+function togglePaymentForm(force) {
+    const wrap = document.getElementById('payment-form-wrap');
+    const show = force !== undefined ? force : wrap.hidden;
+    wrap.hidden = !show;
+    const btn = document.getElementById('payment-form-toggle');
+    btn.textContent = show ? _t('Cancel') : _t('+ Report a payment');
+    btn.classList.toggle('btn-primary', !show);
+    btn.classList.toggle('btn-secondary', show);
+    if (show) {
+        if (debtState.filter.card !== 'all') document.getElementById('payment-card').value = String(debtState.filter.card);
+        document.getElementById('payment-amount').focus({ preventScroll: true });
+    }
+}
+
+function openPaymentFormFor(cardId) {
+    togglePaymentForm(true);
+    document.getElementById('payment-card').value = String(cardId);
+    document.getElementById('debt-payments-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function showCardPayments(cardId) {
+    setPaymentFilter({ card: cardId });
+    document.getElementById('debt-payments-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function setPaymentFilter(change) {
+    Object.assign(debtState.filter, change);
+    renderPayments();
+}
+
+function paymentInPeriod(p, period) {
+    if (period === 'all') return true;
+    const d = parseDate(p.date);
+    const now = new Date();
+    if (period === 'month') return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+    if (period === 'year') return d.getFullYear() === now.getFullYear();
+    return (now - d) / 86400000 <= Number(period);
+}
+
+function renderPayments() {
+    const f = debtState.filter;
+    const all = debtState.payments;
+    const rate = debtState.rate;
+
+    const ids = [...new Set([
+        ...allCards.filter(c => c.card_type !== 'debit').map(c => c.id),
+        ...all.map(p => p.card_id),
+    ])].filter(id => id != null);
+    const nameOf = (id) => (allCards.find(c => c.id === id) || {}).name
+        || (all.find(p => p.card_id === id) || {}).card_name || '';
+    const cardSelect = document.getElementById('pay-card-filter');
+    cardSelect.innerHTML = `<option value="all">${_t('All cards')}</option>` +
+        ids.map(id => `<option value="${id}">${escapeHtml(nameOf(id))}</option>`).join('');
+    cardSelect.value = String(f.card);
+    document.querySelectorAll('#pay-currency-filter button').forEach(b => b.classList.toggle('active', b.dataset.cur === f.currency));
+    document.getElementById('pay-period-filter').value = f.period;
+
+    // Totals ignore the currency filter so both stay visible; the selected one is emphasised.
+    const scoped = all.filter(p => (f.card === 'all' || p.card_id === f.card) && paymentInPeriod(p, f.period));
+    const tot = { CRC: 0, USD: 0 }, cnt = { CRC: 0, USD: 0 };
+    scoped.forEach(p => { tot[p.currency] += debtNum(p.amount); cnt[p.currency] += 1; });
+    const shown = scoped.filter(p => f.currency === 'all' || p.currency === f.currency);
+
+    let totalValue = debtMoney(tot.CRC + tot.USD * rate, 'CRC');
+    let totalHint = tot.USD > 0 ? _t('dollars at ₡{rate}', { rate: rate.toLocaleString(I18N.locale()) }) : '';
+    if (f.currency === 'CRC') { totalValue = debtMoney(tot.CRC, 'CRC'); totalHint = _t('colones only'); }
+    if (f.currency === 'USD') { totalValue = debtMoney(tot.USD, 'USD'); totalHint = rate ? `≈ ${debtMoney(tot.USD * rate, 'CRC')}` : ''; }
+    const stat = (label, value, hint, cur) => `<div class="dstat ${cur && f.currency !== 'all' && f.currency !== cur ? 'is-dim' : ''}">
+        <div class="dstat-label">${label}</div><div class="dstat-value">${value}</div><div class="dstat-hint">${hint}</div></div>`;
+
+    let byCard = '';
+    if (f.card === 'all' && scoped.length) {
+        const per = {};
+        scoped.forEach(p => {
+            per[p.card_id] = per[p.card_id] || { CRC: 0, USD: 0 };
+            per[p.card_id][p.currency] += debtNum(p.amount);
+        });
+        byCard = `<table class="dtable dbycard">
+            <thead><tr><th>${_t('By card')}</th><th>CRC</th><th>USD</th></tr></thead>
+            <tbody>${Object.entries(per)
+                .sort((a, b) => (b[1].CRC + b[1].USD * rate) - (a[1].CRC + a[1].USD * rate))
+                .map(([id, v]) => `<tr>
+                    <td><button type="button" class="link-btn link-plain" onclick="setPaymentFilter({ card: ${id} })">${escapeHtml(nameOf(Number(id)))}</button></td>
+                    <td class="${f.currency === 'USD' ? 'is-dim' : ''}">${v.CRC ? debtMoney(v.CRC, 'CRC') : '<span class="dmuted">—</span>'}</td>
+                    <td class="${f.currency === 'CRC' ? 'is-dim' : ''}">${v.USD ? debtMoney(v.USD, 'USD') : '<span class="dmuted">—</span>'}</td>
+                </tr>`).join('')}</tbody></table>`;
+    }
+
+    document.getElementById('payments-summary').innerHTML = `
+        <div class="dstats">
+            ${stat(f.card === 'all' ? _t('Total paid') : _t('Paid to {card}', { card: escapeHtml(nameOf(f.card)) }), totalValue, totalHint)}
+            ${stat(_t('In colones'), debtMoney(tot.CRC, 'CRC'), _tp(cnt.CRC, '{n} payment', '{n} payments'), 'CRC')}
+            ${stat(_t('In dollars'), debtMoney(tot.USD, 'USD'), _tp(cnt.USD, '{n} payment', '{n} payments'), 'USD')}
+        </div>
+        ${byCard}`;
+
     const el = document.getElementById('payments-list');
-    if (!list.length) {
-        el.innerHTML = '';
+    if (!shown.length) {
+        el.innerHTML = `<p class="dempty-line">${all.length ? _t('No payments match these filters.') : _t('No payments yet.')}</p>`;
         return;
     }
-    el.innerHTML = `<table class="statement-table payments-table">
-        <tr><th>${_t('Date')}</th><th>${_t('Card')}</th><th>${_t('Amount')}</th><th></th></tr>
-        ${list.map(p => `<tr>
-            <td>${formatDate(p.date)}</td>
-            <td>${escapeHtml(p.card_name || '')}${p.notes ? ` <span class="field-hint">${escapeHtml(p.notes)}</span>` : ''}</td>
-            <td><span class="money-value">${formatCurrency(p.amount, p.currency)}</span></td>
-            <td>${p.logged_by_hand
-                ? `<button class="icon-btn" onclick="removePayment(${p.id})" title="${_t('Delete')}">🗑️</button>`
-                : `<span class="field-hint">${_t('from bank email')}</span>`}</td>
-        </tr>`).join('')}
-    </table>`;
+    const groups = [];
+    shown.forEach(p => {
+        const key = p.date.slice(0, 7);
+        let g = groups[groups.length - 1];
+        if (!g || g.key !== key) groups.push(g = { key, items: [], CRC: 0, USD: 0 });
+        g.items.push(p);
+        g[p.currency] += debtNum(p.amount);
+    });
+    const monthLabel = (key) => {
+        const [y, m] = key.split('-').map(Number);
+        const label = new Date(y, m - 1, 1).toLocaleString(I18N.locale(), { month: 'long', year: 'numeric' });
+        return label.charAt(0).toUpperCase() + label.slice(1);
+    };
+    const both = (crc, usd) => [crc ? debtMoney(crc, 'CRC') : '', usd ? debtMoney(usd, 'USD') : ''].filter(Boolean).join(' · ');
+    el.innerHTML = groups.map(g => `
+        <div class="dmonth">
+            <div class="dmonth-head"><span>${escapeHtml(monthLabel(g.key))}</span><span>${both(g.CRC, g.USD)}</span></div>
+            ${g.items.map(p => `
+                <div class="dpay">
+                    <span class="dpay-date">${formatDate(p.date)}</span>
+                    <span class="dpay-main">
+                        <span>${escapeHtml(p.card_name || '')}</span>
+                        <span class="dmuted">${[p.notes ? escapeHtml(p.notes) : '', p.logged_by_hand ? '' : _t('from bank email')].filter(Boolean).join(' · ')}</span>
+                    </span>
+                    <span class="dpay-amt">${debtMoney(p.amount, p.currency)}</span>
+                    ${p.logged_by_hand
+                        ? `<button class="icon-btn dpay-del" onclick="removePayment(${p.id})" title="${_t('Delete')}" aria-label="${_t('Delete')}">${ICONS.close}</button>`
+                        : '<span></span>'}
+                </div>`).join('')}
+        </div>`).join('');
 }
 
 // One row per imported statement: what it showed and what it cost. Warnings stay visible
@@ -866,7 +1352,7 @@ function renderStatementHistory(list) {
         const [y, m] = period.split('-').map(Number);
         return new Date(y, m - 1, 1).toLocaleString(I18N.locale(), { month: 'short', year: 'numeric' });
     };
-    document.getElementById('statement-history').innerHTML = `<table class="statement-table statement-history-table">
+    document.getElementById('statement-history').innerHTML = `<table class="dtable statement-history-table">
         <tr><th>${_t('Month')}</th><th>${_t('Card')}</th><th>${_t('Balance at cut')}</th><th>${_t('Interest charged')}</th>
             <th>${_t('Insurance')}</th><th>${_t('Paid this cycle')}</th><th></th></tr>
         ${list.map(st => `<tr>
@@ -877,7 +1363,7 @@ function renderStatementHistory(list) {
             <td>${both(st.interest_crc, st.interest_usd)}</td>
             <td>${both(st.insurance_crc, st.insurance_usd)}</td>
             <td>${both(st.payments_crc, st.payments_usd)}</td>
-            <td><button class="icon-btn" onclick="removeStatement(${st.id})" title="${_t('Delete')}">🗑️</button></td>
+            <td><button class="icon-btn" onclick="removeStatement(${st.id})" title="${_t('Delete')}" aria-label="${_t('Delete')}">${ICONS.trash}</button></td>
         </tr>${st.status !== 'ok' ? `<tr><td colspan="7"><ul class="statement-warnings">${(st.warnings || []).map(w => `<li>${escapeHtml(_t(w))}</li>`).join('')}</ul></td></tr>` : ''}`).join('')}
     </table>`;
 }
@@ -927,6 +1413,7 @@ async function submitPayment(event) {
         });
         document.getElementById('payment-amount').value = '';
         document.getElementById('payment-notes').value = '';
+        togglePaymentForm(false);
         showNotification(_t('Payment logged'), 'success');
         await loadDebt();
     } catch (error) {
@@ -947,105 +1434,186 @@ async function removePayment(id) {
     }
 }
 
-// What card debt costs, from imported statements (interest + optional insurance).
+// What card debt costs. The headline looks forward: interest only on statement amounts
+// still unpaid (a card paid in full costs nothing) plus insurance. The statement's own
+// figure is history and stays as a hint; the trend chart compares statements.
 function renderCostOfDebt(d) {
     const el = document.getElementById('debt-cost');
+    document.getElementById('debt-cost-section').hidden = !d;
     if (!d) {
         el.innerHTML = '';
         return;
     }
     if (!d.has_data) {
-        el.innerHTML = `<div class="debt-cost debt-cost-empty"><strong>${_t('What does your debt cost?')}</strong>
-            <span class="field-hint">${_t('Upload your credit card statements in Settings to see how much interest and insurance you pay each month.')}</span>
+        el.innerHTML = `<div class="dempty"><strong>${_t('What does your debt cost?')}</strong>
+            <span class="dmuted">${_t('Upload your credit card statements from the Dashboard to see how much interest and insurance you pay each month.')}</span>
             <a href="/settings" onclick="event.preventDefault(); showView('settings')">${_t('Go to Settings')}</a></div>`;
         return;
     }
-    const money = (v) => `<span class="money-value">${formatCurrency(v, 'CRC')}</span>`;
-    const pct = (v, digits = 1) => `${(parseFloat(v)).toFixed(digits)}%`;
-    const tile = (label, value, hint) => `<div class="debt-tile"><div class="debt-tile-label">${label}</div>
-        <div class="debt-tile-value">${value}</div>${hint ? `<div class="field-hint">${hint}</div>` : ''}</div>`;
+    const num = (v) => parseFloat(v) || 0;
+    const money = (v, cur = 'CRC') => `<span class="money-value">${formatCurrency(v, cur)}</span>`;
+    const pct = (v, digits = 1) => `${num(v).toFixed(digits)}%`;
+    const interest = num(d.projected_interest_crc);
+    const insurance = num(d.insurance_crc);
+    const forward = num(d.forward_cost_crc);
+    const atRisk = num(d.interest_at_risk_crc);
+    const income = num(d.monthly_income_crc);
 
-    const tiles = [
-        tile(_t('Total debt'), money(d.total_debt_crc),
-            `${formatCurrency(d.debt_crc, 'CRC')} + ${formatCurrency(d.debt_usd, 'USD')}` +
-            (parseFloat(d.paid_since_crc) > 0
-                ? `<br>${_t('{statement} at the statement, less {paid} paid since', { statement: money(d.statement_debt_crc), paid: money(d.paid_since_crc) })}`
-                : '')),
-        tile(_t('Cost per year'), money(d.yearly_cost_crc), _t('if nothing changes')),
+    const headline = interest > 0.5
+        ? _t('Right now your card debt costs {amount} a month', { amount: money(forward) })
+        : (insurance > 0
+            ? _t('No interest right now - only {amount} a month of insurance', { amount: money(insurance) })
+            : _t('Your cards cost nothing right now'));
+    const parts = [];
+    if (interest > 0.5) parts.push(_t('interest on what is still unpaid from the statements {amount}', { amount: money(interest) }));
+    if (insurance > 0) parts.push(_t('insurance {amount}', { amount: money(insurance) }));
+
+    const stat = (label, value, hint = '') => `<div class="dstat"><div class="dstat-label">${label}</div>
+        <div class="dstat-value">${value}</div>${hint ? `<div class="dstat-hint">${hint}</div>` : ''}</div>`;
+    const stats = [
+        stat(_t('Total debt'), money(d.total_debt_crc), `${formatCurrency(d.debt_crc, 'CRC')} + ${formatCurrency(d.debt_usd, 'USD')}`),
+        stat(_t('Cost per year'), money(forward * 12), _t('if nothing changes')),
     ];
-    if (d.cost_share_of_income != null) {
-        tiles.push(tile(_t('Share of your income'), pct(parseFloat(d.cost_share_of_income) * 100), _t('goes to interest and insurance')));
-    }
-    if (d.average_rate != null) {
-        tiles.push(tile(_t('Average interest rate'), pct(d.average_rate), _t('per year, weighted by balance')));
-    }
-    if (d.interest_share_of_minimum != null) {
-        tiles.push(tile(_t('Minimum payment'), pct(parseFloat(d.interest_share_of_minimum) * 100, 0),
-            _t('of it is just interest - paying only the minimum barely dents the debt')));
-    }
-    if (parseFloat(d.future_installments_crc) > 0) {
-        tiles.push(tile(_t('0% installments still coming'), money(d.future_installments_crc), _t('not in the balance yet, but already committed')));
-    }
+    if (income > 0) stats.push(stat(_t('Share of your income'), pct(forward / income * 100), _t('goes to interest and insurance')));
+    if (atRisk > 0.5) stats.push(stat(_t('If the next statements are not paid in full'), `${money(atRisk + insurance)}<span class="dmuted"> /${_t('month')}</span>`,
+        _t('interest on everything owed today')));
+
+    const rates = (c) => {
+        const r = [];
+        if (c.apr_crc != null) r.push(`₡ ${pct(c.apr_crc, 2)}`);
+        if (c.apr_usd != null) r.push(`$ ${pct(c.apr_usd, 2)}`);
+        return r.length ? r.join('<br>') : `<span class="dmuted">${_t('unknown')}</span>`;
+    };
+    const unpaid = (c) => {
+        if (c.status === 'paid') return `<span class="dok">${_t('Paid in full')}</span>`;
+        const parts = [];
+        if (num(c.unpaid_crc) > 0) parts.push(money(c.unpaid_crc));
+        if (num(c.unpaid_usd) > 0) parts.push(money(c.unpaid_usd, 'USD'));
+        const due = c.cash_due_date ? `<br><span class="dmuted">${_t('due {date}', { date: formatDate(c.cash_due_date) })}</span>` : '';
+        return (parts.join('<br>') || '—') + due;
+    };
+    const verified = (c) => c.terms_verified_on
+        ? `<br><span class="dmuted" title="${escapeHtml(c.terms_source || '')}">${_t('rates verified {date}', { date: formatDate(c.terms_verified_on) })}</span>`
+        : `<br><span class="dmuted">${_t('rates not verified')}</span>`;
+    const cardRows = d.cards.map(c => `<tr>
+        <td>${escapeHtml(c.name)}${verified(c)}</td>
+        <td>${unpaid(c)}</td>
+        <td>${rates(c)}</td>
+        <td>${num(c.interest_now_crc) > 0.5 ? money(c.interest_now_crc) : '<span class="dmuted">₡0</span>'}
+            ${num(c.insurance_crc) > 0 ? `<br><span class="dmuted">+ ${formatCurrency(c.insurance_crc, 'CRC')} ${_t('insurance')}</span>` : ''}</td>
+        <td>${num(c.interest_if_not_paid_crc) > 0.5 ? money(c.interest_if_not_paid_crc) : '<span class="dmuted">—</span>'}</td>
+    </tr>`).join('');
 
     const advice = [];
-    if (d.highest_rate_currency && d.apr_crc != null && d.apr_usd != null && parseFloat(d.apr_crc) !== parseFloat(d.apr_usd)) {
+    if (d.highest_rate_currency && d.apr_crc != null && d.apr_usd != null && num(d.apr_crc) !== num(d.apr_usd)) {
         const hi = d.highest_rate_currency;
         advice.push(_t('{hi} debt costs {hiRate} a year against {loRate} on {lo} - put extra money toward the {hi} balance first.', {
             hi, lo: hi === 'CRC' ? 'USD' : 'CRC',
             hiRate: pct(hi === 'CRC' ? d.apr_crc : d.apr_usd, 2), loRate: pct(hi === 'CRC' ? d.apr_usd : d.apr_crc, 2),
         }));
     }
-    if (parseFloat(d.insurance_crc) > 0) {
-        advice.push(_t('{amount} a month is optional insurance and services billed to the card - cancel what you did not choose on purpose.', { amount: money(d.insurance_crc) }));
+    if (insurance > 0) {
+        advice.push(_t('{amount} a month is optional insurance and services billed to the card - cancel what you did not choose on purpose.', { amount: money(insurance) }));
     }
     if (d.statements_needing_review > 0) {
         advice.push(_t('{n} statement(s) were flagged when imported - these numbers may be incomplete. Upload the PDF again after fixing the card, or send it to be checked.', { n: d.statements_needing_review }));
     }
 
-    // The statement's cost is history; this follows what you owe today, so paying down moves it.
-    const projectedInterest = parseFloat(d.projected_interest_crc);
-    const projectedCost = projectedInterest + parseFloat(d.insurance_crc);
-    const statementCost = parseFloat(d.monthly_cost_crc);
-    const projectedLine = `<div class="debt-projection">${_t('At what you owe now, it would be about {amount} a month going forward{change}.', {
-        amount: money(projectedCost),
-        change: Math.abs(projectedCost - statementCost) >= 1
-            ? ` (${projectedCost < statementCost ? _t('{amount} less than the statement', { amount: money(statementCost - projectedCost) }) : _t('{amount} more than the statement', { amount: money(projectedCost - statementCost) })})`
-            : '',
-    })}</div>`;
-
-    const cardRows = d.cards.map(c => `<tr><td>${escapeHtml(c.name)}</td><td>${money(c.debt_crc)}</td><td>${money(c.interest_crc)}</td></tr>`).join('');
     el.innerHTML = `
-        <div class="debt-cost">
-            <h3 class="debt-cost-headline">${_t('Your card debt costs {amount} a month', { amount: money(d.monthly_cost_crc) })}</h3>
-            <div class="field-hint">${_t('Interest {interest} + insurance {insurance}, from your {period} statements. Dollars converted at ₡{rate}.', {
-                interest: money(d.interest_crc), insurance: money(d.insurance_crc), period: d.period, rate: parseFloat(d.usd_to_crc_rate),
-            })}</div>
-            ${projectedLine}
-            <div class="debt-tiles">${tiles.join('')}</div>
-            ${advice.length ? `<ul class="debt-advice">${advice.map(a => `<li>${a}</li>`).join('')}</ul>` : ''}
-            <table class="statement-table">
-                <tr><th>${_t('Card')}</th><th>${_t('Owed (in colones)')}</th><th>${_t('Interest this month')}</th></tr>
-                ${cardRows}
+        <div class="dcost">
+            <p class="dcost-headline">${headline}</p>
+            <p class="dmuted dcost-sub">${parts.length ? (([first, ...rest]) => first.toUpperCase() + rest.join(''))(parts.join(' + ')) + '. ' : ''}${_t('Your {period} statements charged {amount} (interest + insurance). Dollars at ₡{rate}.', {
+                period: d.period, amount: money(d.monthly_cost_crc), rate: num(d.usd_to_crc_rate),
+            })}</p>
+            <div class="dstats dcost-stats">${stats.join('')}</div>
+            <table class="dtable dcost-table">
+                <thead><tr><th>${_t('Card')}</th><th>${_t('Unpaid from the statement')}</th><th>${_t('Annual rate')}</th>
+                    <th>${_t('Interest per month now')}</th><th>${_t('If the next one is not paid in full')}</th></tr></thead>
+                <tbody>${cardRows}</tbody>
             </table>
+            ${advice.length ? `<ul class="debt-advice">${advice.map(a => `<li>${a}</li>`).join('')}</ul>` : ''}
             <div id="debt-cost-chart"></div>
         </div>`;
 
     if (d.history.length >= 2) {
         renderChart('#debt-cost-chart', {
             series: [
-                { name: _t('Interest'), data: d.history.map(h => Math.round(parseFloat(h.interest_crc))) },
-                { name: _t('Insurance'), data: d.history.map(h => Math.round(parseFloat(h.insurance_crc))) },
+                { name: _t('Interest'), data: d.history.map(h => Math.round(num(h.interest_crc))) },
+                { name: _t('Insurance'), data: d.history.map(h => Math.round(num(h.insurance_crc))) },
             ],
-            chart: { type: 'bar', stacked: true, height: 240 },
+            chart: { type: 'bar', stacked: true, height: 220, toolbar: { show: false } },
             xaxis: { categories: d.history.map(h => h.period) },
             yaxis: { labels: { formatter: (v) => v.toLocaleString(I18N.locale()) } },
             dataLabels: { enabled: false },
-            colors: ['#EF4444', '#F59E0B'],
+            colors: ['#4F46E5', '#C7D2FE'],
         });
     } else {
         document.getElementById('debt-cost-chart').innerHTML =
-            `<p class="field-hint">${_t('Upload more months of statements to see the trend - the goal is for this bar to shrink.')}</p>`;
+            `<p class="dmuted">${_t('Upload more months of statements to see the trend - the goal is for this bar to shrink.')}</p>`;
     }
+}
+
+// Top of the Cards view: what is left to pay on each credit card (from its latest
+// statement, minus payments since) and the new charges that go on the next one.
+function renderCardsDue(positions, cards) {
+    const el = document.getElementById('cards-due');
+    if (!positions.length) {
+        el.hidden = true;
+        return;
+    }
+    el.hidden = false;
+    const byId = Object.fromEntries(cards.map(c => [c.id, c]));
+    const order = { unpaid: 0, minimum_paid: 1, paid: 2 };
+    const sorted = [...positions].sort((a, b) =>
+        (order[a.status] ?? 0) - (order[b.status] ?? 0) || (a.days_left ?? 999) - (b.days_left ?? 999));
+
+    const rows = sorted.map(p => {
+        const card = byId[p.card_id] || {};
+        const paid = p.status === 'paid';
+        const toPay = paid
+            ? `<span class="due-done">✓ ${_t('Nothing left to pay')}</span>`
+            : debtStack(p.remaining_cash_crc, p.remaining_cash_usd);
+        // The minimum still due, only while it isn't covered yet.
+        const minimum = p.status !== 'unpaid' ? '' : [['CRC', p.remaining_min_crc], ['USD', p.remaining_min_usd]]
+            .filter(([, v]) => debtNum(v) > 0).map(([c, v]) => debtMoney(v, c)).join(' + ');
+        const hasNew = debtNum(p.purchases_since_crc) > 0 || debtNum(p.purchases_since_usd) > 0;
+        return `<div class="due-row${paid ? ' is-paid' : ''}">
+            <div class="due-card">
+                <span class="due-swatch" style="background:${escapeHtml(card.color || '#4F46E5')}"></span>
+                <div>
+                    <div class="due-name">${escapeHtml(p.card_name)}</div>
+                    <div class="due-when">${debtDueText(p) || '&nbsp;'}</div>
+                </div>
+            </div>
+            <div class="due-cell">
+                <div class="due-label">${_t('To pay')}</div>
+                <div class="due-value">${toPay}</div>
+                ${minimum ? `<div class="due-sub">${_t('Minimum')}: ${minimum}</div>` : ''}
+            </div>
+            <div class="due-cell">
+                <div class="due-label">${_t('New charges since the cut')}</div>
+                <div class="due-value due-value-soft">${hasNew ? debtStack(p.purchases_since_crc, p.purchases_since_usd) : `<span class="dmuted">—</span>`}</div>
+                <div class="due-sub">${_t('Go on the next statement')}</div>
+            </div>
+            <div class="due-actions">
+                ${paid ? '' : `<button class="btn btn-secondary btn-sm" onclick="logPaymentFromCards(${p.card_id})">${_t('Log payment')}</button>`}
+            </div>
+        </div>`;
+    }).join('');
+
+    el.innerHTML = `<header class="due-head">
+            <div>
+                <h3>${_t('Payments and charges')}</h3>
+                <p>${_t("From each card's latest statement, minus what you have paid since.")}</p>
+            </div>
+            <a href="/debt" data-go="debt" class="due-more">${_t('Payments & plan')} →</a>
+        </header>
+        <div class="due-list">${rows}</div>`;
+}
+
+async function logPaymentFromCards(cardId) {
+    await showView('debt');
+    openPaymentFormFor(cardId);
 }
 
 function renderCards(cards) {
@@ -1054,7 +1622,7 @@ function renderCards(cards) {
     if (cards.length === 0) {
         container.innerHTML = `
             <div class="cards-empty">
-                <div class="cards-empty-icon">💳</div>
+                <div class="cards-empty-icon">${ICONS.card}</div>
                 <div class="cards-empty-text">${_t('No cards yet')}</div>
                 <button class="btn btn-primary" onclick="showAddCardModal()">${_t('Add Your First Card')}</button>
             </div>
@@ -1071,14 +1639,10 @@ function renderCards(cards) {
         return `
             <div class="credit-card" style="background: ${cardGradient};" onclick="editCard(${card.id})">
                 <div class="card-actions">
-                    ${card.card_type !== 'debit' ? `<button class="card-action-btn" onclick="event.stopPropagation(); showPayoffPlan(${card.id})" title="${_t('Payoff Plan')}">💰</button>` : ''}
-                    ${card.cutoff_day ? `<button class="card-action-btn" onclick="event.stopPropagation(); showBillingCycles(${card.id})" title="${_t('Billing Cycles')}">📅</button>` : ''}
-                    <button class="card-action-btn" onclick="event.stopPropagation(); editCard(${card.id})" title="${_t('Edit')}">
-                        ✏️
-                    </button>
-                    <button class="card-action-btn" onclick="event.stopPropagation(); deleteCard(${card.id})" title="${_t('Delete')}">
-                        🗑️
-                    </button>
+                    ${card.card_type !== 'debit' ? `<button class="card-action-btn payoff-btn" onclick="event.stopPropagation(); showPayoffPlan(${card.id})" title="${_t('Payoff Plan')}" aria-label="${_t('Payoff Plan')}">${ICONS.plan}</button>` : ''}
+                    ${card.cutoff_day ? `<button class="card-action-btn" onclick="event.stopPropagation(); showBillingCycles(${card.id})" title="${_t('Billing Cycles')}" aria-label="${_t('Billing Cycles')}">${ICONS.calendar}</button>` : ''}
+                    <button class="card-action-btn" onclick="event.stopPropagation(); editCard(${card.id})" title="${_t('Edit')}" aria-label="${_t('Edit')}">${ICONS.edit}</button>
+                    <button class="card-action-btn" onclick="event.stopPropagation(); deleteCard(${card.id})" title="${_t('Delete')}" aria-label="${_t('Delete')}">${ICONS.trash}</button>
                 </div>
                 <div class="card-header">
                     <div class="card-type">${escapeHtml(card.card_type || 'credit')}</div>
@@ -1135,7 +1699,7 @@ async function showPayoffPlan(cardId) {
             plan = planFromStatement(data.statement, {});
             data = await API.Cards.getPayoffPlan(cardId, plan.balance_as_of);
             hint = _t('Filled in from your {period} statement: balance, interest rate and minimum payment. Change the payment to see what paying more does.', { period: data.statement.period });
-        } else if (data.plan && data.statement && (data.statement.as_of || data.statement.cut_date) > data.plan.balance_as_of) {
+        } else if (data.plan && !data.plan.auto_update && data.statement && (data.statement.as_of || data.statement.cut_date) > data.plan.balance_as_of) {
             hint = `${_t('Your {period} statement is newer than this plan.', { period: data.statement.period })}
                 <button type="button" class="btn btn-secondary" onclick="applyStatementToPayoff()">${_t('Update balance and rates from the statement')}</button>`;
         }
@@ -1156,6 +1720,11 @@ async function showPayoffPlan(cardId) {
 
         document.getElementById('payoff-as-of').value = plan.balance_as_of || formatDateForInput(new Date());
 
+        const auto = document.getElementById('payoff-auto');
+        auto.checked = !!plan.auto_update;
+        auto.disabled = !data.statement;
+        document.getElementById('payoff-auto-row').title = data.statement ? '' : _t('Upload a statement for this card to turn this on.');
+
         for (const currency of ['CRC', 'USD']) {
             const c = currency.toLowerCase();
             const num = (v) => (v === null || v === undefined) ? '' : parseFloat(v);
@@ -1169,6 +1738,7 @@ async function showPayoffPlan(cardId) {
             document.getElementById(`payoff-spend-hint-${c}`).innerHTML = payoffSpendHintHtml(currency, plan.balance_as_of);
         }
 
+        setPayoffAutoLock(auto.checked);
         renderPayoffProjection();
 
         document.getElementById('modal-overlay').style.display = 'block';
@@ -1223,6 +1793,27 @@ async function applyStatementToPayoff() {
     } catch (error) {
         console.error('Failed to apply statement:', error);
         showNotification(_t('Failed: {error}', { error: _t(error.message) }), 'error');
+    }
+}
+
+// With automatic updates on, balance, rate and date come from the statement and payments,
+// so those fields are read-only; payment and spending stay editable.
+function setPayoffAutoLock(on) {
+    const ids = ['payoff-as-of', 'payoff-balance-crc', 'payoff-balance-usd', 'payoff-rate-crc', 'payoff-rate-usd'];
+    ids.forEach(id => {
+        const input = document.getElementById(id);
+        input.readOnly = on;
+        input.classList.toggle('input-locked', on);
+    });
+}
+
+async function onPayoffAutoChange() {
+    const on = document.getElementById('payoff-auto').checked;
+    if (on) await applyStatementToPayoff();
+    setPayoffAutoLock(on);
+    if (on) {
+        document.getElementById('payoff-statement-hint').innerHTML =
+            `<p class="field-hint">${_t('Taken from your {period} statement less the payments since. Save the plan to keep it updating.', { period: currentPayoffStatement.period })}</p>`;
     }
 }
 
@@ -1395,7 +1986,10 @@ function renderPayoffProjection() {
 async function savePayoffPlan(event) {
     event.preventDefault();
 
-    const planData = { balance_as_of: document.getElementById('payoff-as-of').value };
+    const planData = {
+        balance_as_of: document.getElementById('payoff-as-of').value,
+        auto_update: document.getElementById('payoff-auto').checked,
+    };
     for (const currency of ['CRC', 'USD']) {
         const c = currency.toLowerCase();
         const inputs = readPayoffInputs(currency);
@@ -1442,18 +2036,84 @@ let showUpcomingTransactions = false;
 
 function setTransactionsScope(showUpcoming) {
     showUpcomingTransactions = showUpcoming;
-    document.getElementById('tx-scope-today').classList.toggle('active', !showUpcoming);
-    document.getElementById('tx-scope-all').classList.toggle('active', showUpcoming);
+    document.getElementById('tx-include-upcoming').checked = showUpcoming;
     loadTransactions(currentFilters, 0);
 }
 
+// Tabs split card movements by what they mean for the money:
+//   spending - purchases (categorized; what budgets/analytics count)
+//   payments - card payments + point redemptions (lower debt, no category)
+//   income   - paychecks/bonuses (IncomeEntry rows, logged by hand)
+//   all      - every card movement
+const TX_TAB_TYPE = { spending: 'purchase', payments: 'payment', all: null };
+let transactionsTab = localStorage.getItem('txTab') || 'spending';
+
+async function setTransactionsTab(tab) {
+    if (!['spending', 'payments', 'income', 'recurring', 'all'].includes(tab)) tab = 'spending';
+    transactionsTab = tab;
+    try { localStorage.setItem('txTab', tab); } catch (e) { /* private mode */ }
+
+    const view = document.getElementById('view-transactions');
+    view.dataset.tab = tab;
+    view.querySelectorAll('[data-tx-tab]').forEach(b => {
+        const on = b.dataset.txTab === tab;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', on);
+    });
+    view.querySelectorAll('[data-tx-only]').forEach(el => { el.hidden = el.dataset.txOnly !== tab; });
+    view.querySelectorAll('[data-tx-hide]').forEach(el => { el.hidden = el.dataset.txHide.split(' ').includes(tab); });
+
+    await loadTransactions(tab === 'income' ? {} : currentFilters, 0);
+}
+
+function addForCurrentTab() {
+    if (transactionsTab === 'income') return showIncomeModal();
+    if (transactionsTab === 'recurring') return showSubscriptionModal();
+    showAddTransactionModal(transactionsTab === 'payments' ? 'payment' : 'purchase');
+}
+
+// Purchase, card payment or points redemption (a credit the bank applies to the card).
+function transactionKind(t) {
+    if (t.transaction_type === 'purchase') return 'purchase';
+    return /^redenci[oó]n/i.test(t.commerce_name || '') ? 'redemption' : 'card_payment';
+}
+
+const KIND_LABELS = { purchase: 'Purchase', card_payment: 'Card payment', redemption: 'Points redemption' };
+
+function kindBadge(t) {
+    const kind = transactionKind(t);
+    return `<span class="kind-badge kind-${kind}">${escapeHtml(_t(KIND_LABELS[kind]))}</span>`;
+}
+
+// Card payments come in nameless (bank email) or as the hand-logged placeholder.
+function transactionTitle(t) {
+    const kind = transactionKind(t);
+    if (kind === 'card_payment') {
+        const manual = t.commerce_name === 'Card payment (logged by hand)';
+        return `${escapeHtml(_t('Card payment'))}<span class="tx-sub">${escapeHtml(
+            manual ? _t('Logged by hand') : (t.commerce_name || _t('From the bank'))
+        )}</span>`;
+    }
+    if (kind === 'redemption') {
+        const plan = (t.commerce_name.match(/\((.+)\)/) || [])[1];
+        return `${escapeHtml(_t('Points redemption'))}${plan ? `<span class="tx-sub">${escapeHtml(plan)}</span>` : ''}`;
+    }
+    return escapeHtml(t.commerce_name || _t('Unknown'));
+}
+
 async function loadTransactions(filters = {}, page = 0) {
+    if (transactionsTab === 'income') return loadIncomeList();
+    if (transactionsTab === 'recurring') return loadRecurringList();
     try {
         currentFilters = filters;
         currentPage = page;
         const query = { ...filters };
-        if (!showUpcomingTransactions) {
-            const today = formatDateForInput(new Date());
+        const type = TX_TAB_TYPE[transactionsTab];
+        if (type) query.transaction_type = type;
+        if (transactionsTab === 'payments') delete query.category_ids;
+        const today = formatDateForInput(new Date());
+        // A period chosen entirely in the future (e.g. next month's cuotas) shows its rows.
+        if (!showUpcomingTransactions && !(query.start_date && query.start_date > today)) {
             if (!query.end_date || query.end_date > today) query.end_date = today;
         }
         const response = await API.Transactions.getAll({
@@ -1501,66 +2161,112 @@ function renderTransactionPagination(total, page) {
 
 function renderTransactionsTable(transactions) {
     const container = document.getElementById('transactions-table');
+    const tab = transactionsTab;
+    container.className = `transactions-table tx-layout-${tab}`;
 
     if (transactions.length === 0) {
-        container.innerHTML = `<p class="empty-state-text">${_t('No transactions found')}</p>`;
+        const empty = {
+            spending: 'No purchases found',
+            payments: 'No card payments or redemptions found',
+            all: 'No transactions found',
+        }[tab];
+        container.innerHTML = `<p class="empty-state-text">${_t(empty)}</p>`;
         return;
     }
 
+    const today = formatDateForInput(new Date());
+    const headers = {
+        spending: ['Date', 'Merchant', 'Category', 'Card', 'Amount', 'Actions'],
+        payments: ['Date', 'Detail', 'Kind', 'Card', 'Amount', 'Actions'],
+        all: ['Date', 'Detail', 'Category', 'Card', 'Amount', 'Kind', 'Actions'],
+    }[tab];
+
+    const categoryCell = (t) => t.transaction_type !== 'purchase'
+        ? `<span class="tx-na" title="${_t('Card payments and redemptions are not spending, so they have no category')}">—</span>`
+        : `<select class="transaction-category-select" onchange="updateTransactionCategory(${t.id}, this.value)">
+               <option value="" ${!t.category_id ? 'selected' : ''}>${_t('Uncategorized')}</option>
+               ${allCategories.map(c =>
+                   `<option value="${c.id}" ${c.id === t.category_id ? 'selected' : ''}>${escapeHtml(_tc(c.name))}</option>`
+               ).join('')}
+           </select>`;
+    const cardCell = (t) => `
+        <select class="transaction-card-select" onchange="updateTransactionCard(${t.id}, this.value)">
+            <option value="" ${!t.card_id ? 'selected' : ''}>${_t('No card')}</option>
+            ${allCards.map(c =>
+                `<option value="${c.id}" ${c.id === t.card_id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`
+            ).join('')}
+        </select>`;
+    const amountCell = (t) => t.transaction_type === 'purchase'
+        ? `<div class="money-value tx-amount">${formatCurrency(t.amount, t.currency)}</div>`
+        : `<div class="money-value tx-amount positive">+${formatCurrency(t.amount, t.currency)}</div>`;
+    const actionsCell = (t) => `
+        <div class="transaction-actions">
+            ${t.transaction_type === 'purchase' ? `
+                <button class="icon-btn${t.excluded ? ' is-active' : ''}" onclick="toggleTransactionExcluded(${t.id}, ${!t.excluded})"
+                        title="${_t(t.excluded ? 'Count this in my spending again' : "Exclude from my spending (e.g. a charge for someone else)")}">
+                    ${t.excluded ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg>' : '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="5.6" y1="5.6" x2="18.4" y2="18.4"/></svg>'}
+                </button>` : ''}
+            ${t.transaction_type === 'purchase' && !t.installment_plan_id ? `
+                <button class="icon-btn" onclick="splitTransactionIntoInstallments(${t.id})" title="${_t('Split into installments (Tasa Cero)')}" aria-label="${_t('Split into installments (Tasa Cero)')}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="16" y1="2" x2="16" y2="6"/></svg></button>` : ''}
+            <button class="icon-btn tx-delete" onclick="deleteTransaction(${t.id})" title="${_t('Delete')}" aria-label="${_t('Delete')}"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>
+        </div>`;
+    const dateCell = (t) => `<div class="transaction-date">${formatDate(t.date)}${
+        t.date > today ? `<span class="badge badge-primary upcoming-badge">${_t('Upcoming')}</span>` : ''}</div>`;
+    const titleCell = (t) => `<div class="tx-title">${transactionTitle(t)}${
+        t.excluded ? ` <span class="badge" title="${_t('Not counted in your spending totals')}">${_t('Excluded')}</span>` : ''}</div>`;
+
+    const row = (t) => {
+        const cells = {
+            spending: [dateCell(t), titleCell(t), `<div>${categoryCell(t)}</div>`, `<div>${cardCell(t)}</div>`, amountCell(t), actionsCell(t)],
+            payments: [dateCell(t), titleCell(t), `<div>${kindBadge(t)}</div>`, `<div>${cardCell(t)}</div>`, amountCell(t), actionsCell(t)],
+            all: [dateCell(t), titleCell(t), `<div>${categoryCell(t)}</div>`, `<div>${cardCell(t)}</div>`, amountCell(t), `<div>${kindBadge(t)}</div>`, actionsCell(t)],
+        }[tab];
+        return `<div class="transaction-table-row kind-row-${transactionKind(t)}${t.excluded ? ' is-excluded' : ''}">${cells.join('')}</div>`;
+    };
+
     container.innerHTML = `
-        <div class="transaction-table-row header">
-            <div>${_t('Date')}</div>
-            <div>${_t('Merchant')}</div>
-            <div>${_t('Category')}</div>
-            <div>${_t('Card')}</div>
-            <div>${_t('Amount')}</div>
-            <div>${_t('Type')}</div>
-            <div>${_t('Actions')}</div>
-        </div>
-        ${transactions.map(t => `
-            <div class="transaction-table-row">
-                <div class="transaction-date">${formatDate(t.date)}${
-                    t.date > formatDateForInput(new Date()) ? `<span class="badge badge-primary upcoming-badge">${_t('Upcoming')}</span>` : ''}</div>
-                <div>${escapeHtml(t.commerce_name || _t('Unknown'))}</div>
-                <div>
-                    <select class="transaction-category-select"
-                            onchange="updateTransactionCategory(${t.id}, this.value)">
-                        <option value="" ${!t.category_id ? 'selected' : ''}>${_t('Uncategorized')}</option>
-                        ${allCategories.map(c =>
-                            `<option value="${c.id}" ${c.id === t.category_id ? 'selected' : ''}>${escapeHtml(_tc(c.name))}</option>`
-                        ).join('')}
-                    </select>
-                </div>
-                <div>
-                    <select class="transaction-card-select"
-                            onchange="updateTransactionCard(${t.id}, this.value)">
-                        <option value="" ${!t.card_id ? 'selected' : ''}>${_t('No card')}</option>
-                        ${allCards.map(c =>
-                            `<option value="${c.id}" ${c.id === t.card_id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`
-                        ).join('')}
-                    </select>
-                </div>
-                <div class="money-value ${t.transaction_type === 'purchase' ? 'negative' : 'positive'}">
-                    ${formatCurrency(t.amount, t.currency)}
-                </div>
-                <div>
-                    <span class="badge ${getTransactionTypeBadge(t.transaction_type)}">
-                        ${escapeHtml(_t(t.transaction_type))}
-                    </span>
-                </div>
-                <div class="transaction-actions">
-                    ${!t.installment_plan_id ? `
-                        <button class="icon-btn" onclick="splitTransactionIntoInstallments(${t.id})" title="${_t('Split into installments (Tasa Cero)')}">
-                            📆
-                        </button>
-                    ` : ''}
-                    <button class="icon-btn" onclick="deleteTransaction(${t.id})" title="${_t('Delete')}">
-                        🗑️
-                    </button>
-                </div>
-            </div>
-        `).join('')}
+        <div class="transaction-table-row header">${headers.map(h => `<div>${_t(h)}</div>`).join('')}</div>
+        ${transactions.map(row).join('')}
     `;
+}
+
+// ---- Income tab (paychecks, bonuses - the same entries Budgets uses) ----
+
+async function loadIncomeList() {
+    const container = document.getElementById('transactions-table');
+    container.className = 'transactions-table tx-layout-income';
+    document.getElementById('transaction-pagination').innerHTML = '';
+    try {
+        const entries = await API.Income.list();
+        renderTransactionTotals(entries.filter(e => !e.pending).reduce((acc, e) => {
+            const cur = acc[e.currency] || (acc[e.currency] = { total: 0, count: 0 });
+            cur.total += parseFloat(e.amount);
+            cur.count += 1;
+            return acc;
+        }, {}));
+        if (entries.length === 0) {
+            container.innerHTML = `<p class="empty-state-text">${_t('No income logged yet - click "+ Add Income" when you get paid.')}</p>`;
+            return;
+        }
+        container.innerHTML = `
+            <div class="transaction-table-row header">
+                <div>${_t('Date')}</div><div>${_t('Description')}</div><div>${_t('Amount')}</div><div>${_t('Actions')}</div>
+            </div>
+            ${entries.map(e => `
+                <div class="transaction-table-row kind-row-income">
+                    <div class="transaction-date">${formatDate(e.date)}</div>
+                    <div class="tx-title">${escapeHtml(e.description || _t('Income'))}${e.pending ? ` <span class="badge badge-pending">${_t('To collect')}</span>` : ''}</div>
+                    <div class="money-value tx-amount ${e.pending ? '' : 'positive'}">+${formatCurrency(e.amount, e.currency)}</div>
+                    <div class="transaction-actions">
+                        ${e.pending ? `<button class="btn btn-secondary btn-sm" onclick="receivePendingIncome(${e.id})">${_t('Received')}</button>` : ''}
+                        <button class="icon-btn tx-delete" onclick="deleteIncome(${e.id})" title="${_t('Delete')}" aria-label="${_t('Delete')}"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>
+                    </div>
+                </div>`).join('')}
+        `;
+    } catch (error) {
+        console.error('Failed to load income:', error);
+        container.innerHTML = `<p class="empty-state-text">${_t('Failed to load income')}</p>`;
+    }
 }
 
 async function updateTransactionCategory(transactionId, categoryId) {
@@ -1587,6 +2293,17 @@ async function updateTransactionCard(transactionId, cardId) {
     }
 }
 
+async function toggleTransactionExcluded(id, excluded) {
+    try {
+        await API.Transactions.update(id, { excluded });
+        showNotification(excluded ? _t('Excluded from your spending') : _t('Counted in your spending again'), 'success');
+        await loadTransactions(currentFilters, currentPage);
+    } catch (error) {
+        console.error('Failed to update transaction:', error);
+        showNotification(_t('Failed to update transaction'), 'error');
+    }
+}
+
 async function deleteTransaction(id) {
     if (!confirm(_t('Are you sure you want to delete this transaction?'))) return;
 
@@ -1602,9 +2319,11 @@ async function deleteTransaction(id) {
 
 // ---- Add a transaction by hand ----
 
-function showAddTransactionModal() {
+function showAddTransactionModal(type = 'purchase') {
     document.getElementById('transaction-form').reset();
     document.getElementById('tx-date').value = formatDateForInput(new Date());
+    document.getElementById('tx-type').value = type;
+    onTransactionTypeChange();
 
     document.getElementById('tx-card').innerHTML = `<option value="">${_t('No card')}</option>` +
         allCards.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
@@ -1614,6 +2333,15 @@ function showAddTransactionModal() {
     document.getElementById('modal-overlay').style.display = 'block';
     document.getElementById('modal-transaction').style.display = 'block';
     document.getElementById('tx-merchant').focus();
+}
+
+// Card payments aren't spending: no category, and the merchant defaults to the bank's wording.
+function onTransactionTypeChange() {
+    const isPayment = document.getElementById('tx-type').value === 'payment';
+    document.getElementById('tx-category-group').hidden = isPayment;
+    // A payment needs no merchant name - it's saved with the standard hand-logged name.
+    document.getElementById('tx-merchant').required = !isPayment;
+    document.getElementById('tx-merchant-group').hidden = isPayment;
 }
 
 // A card that only handles one currency picks it, so the pair can't be mismatched.
@@ -1639,7 +2367,9 @@ async function saveTransaction(event) {
         date: document.getElementById('tx-date').value,
         amount,
         currency: document.getElementById('tx-currency').value,
-        commerce_name: document.getElementById('tx-merchant').value.trim(),
+        commerce_name: document.getElementById('tx-type').value === 'payment'
+            ? 'Card payment (logged by hand)'
+            : document.getElementById('tx-merchant').value.trim(),
         transaction_type: document.getElementById('tx-type').value,
         card_id: cardId ? parseInt(cardId) : null,
         category_id: categoryId ? parseInt(categoryId) : null,
@@ -1662,21 +2392,23 @@ async function saveTransaction(event) {
     }
 }
 
-function showFilters() {
-    const panel = document.getElementById('transaction-filters');
-    panel.style.display = panel.style.display === 'none' ? 'grid' : 'none';
+// Search as you type, without a request per keystroke.
+let txSearchTimer = null;
+function onTransactionSearchInput() {
+    clearTimeout(txSearchTimer);
+    txSearchTimer = setTimeout(applyFilters, 250);
 }
 
 function populateTransactionFilterOptions() {
     const categorySelect = document.getElementById('filter-category');
     const previousCategory = categorySelect.value;
-    categorySelect.innerHTML = `<option value="">${_t('All')}</option>` +
+    categorySelect.innerHTML = `<option value="">${_t('All categories')}</option>` +
         allCategories.map(c => `<option value="${c.id}">${escapeHtml(_tc(c.name))}</option>`).join('');
     categorySelect.value = previousCategory;
 
     const cardSelect = document.getElementById('filter-card');
     const previousCard = cardSelect.value;
-    cardSelect.innerHTML = `<option value="">${_t('All')}</option>` +
+    cardSelect.innerHTML = `<option value="">${_t('All cards')}</option>` +
         allCards.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
     cardSelect.value = previousCard;
 }
@@ -1690,17 +2422,18 @@ function applyFilters() {
         category_ids: document.getElementById('filter-category').value,
         card_ids: document.getElementById('filter-card').value,
     };
+    document.getElementById('tx-clear-filters').hidden = !Object.values(filters).some(Boolean);
 
     loadTransactions(filters, 0);
 }
 
 function clearFilters() {
-    document.getElementById('filter-start-date').value = '';
-    document.getElementById('filter-end-date').value = '';
+    setTxPeriod({ mode: 'all' }, { apply: false });
     document.getElementById('filter-search').value = '';
     document.getElementById('filter-currency').value = '';
     document.getElementById('filter-category').value = '';
     document.getElementById('filter-card').value = '';
+    document.getElementById('tx-clear-filters').hidden = true;
     loadTransactions({}, 0);
 }
 
@@ -1753,6 +2486,14 @@ function renderChart(containerId, options) {
     chart.render();
 }
 
+// ============================================================================
+// Forecast view: where the month is headed, what's committed, what can still
+// be steered, what's coming and the months after. Estimates are whole colones.
+// ============================================================================
+let lastForecast = null;
+let forecastCompare = 'typical';
+let forecastFilter = 'attention';
+
 async function loadMonthForecast() {
     try {
         renderMonthForecast(await API.Analytics.getMonthForecast());
@@ -1763,195 +2504,1443 @@ async function loadMonthForecast() {
     }
 }
 
-function renderMonthForecast(f) {
-    // Forecasts are estimates - whole colones, no false precision.
-    const crc = (v) => `<span class="money-value">${v < 0 ? '-' : ''}₡${Math.round(Math.abs(v)).toLocaleString(I18N.locale())}</span>`;
-    const num = parseFloat;
-    const monthLabel = (ym, opts = { month: 'long' }) => {
-        const [y, m] = ym.split('-').map(Number);
-        return new Date(y, m - 1, 1).toLocaleString(I18N.locale(), opts);
-    };
-    const monthName = monthLabel(f.month);
-    const left = num(f.projected_left);
-    const debt = num(f.total_debt);
+const fcNum = (v) => (v === null || v === undefined ? null : parseFloat(v));
+const fcPlain = (v) => `${v < 0 ? '−' : ''}₡${Math.round(Math.abs(v)).toLocaleString(I18N.locale())}`;
+const fcMoney = (v) => `<span class="money-value">${fcPlain(v)}</span>`;
 
-    // Usual-month range, e.g. "Aug–Sep".
-    let usual = _t('your usual month');
-    if (f.history_months > 0) {
-        const [y, m] = f.month.split('-').map(Number);
-        const last = `${new Date(y, m - 2, 1).getFullYear()}-${String(new Date(y, m - 2, 1).getMonth() + 1).padStart(2, '0')}`;
-        const short = { month: 'short' };
-        usual = f.history_months === 1
-            ? _t('your usual month ({month})', { month: monthLabel(f.history_start, short) })
-            : _t('your usual month ({from}–{to} average)', { from: monthLabel(f.history_start, short), to: monthLabel(last, short) });
-    }
+function fcMonthLabel(ym, opts = { month: 'long' }) {
+    const [y, m] = ym.split('-').map(Number);
+    return new Date(y, m - 1, 1).toLocaleString(I18N.locale(), opts);
+}
+
+function fcDateLabel(iso) {
+    const [y, m, d] = iso.split('-').map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString(I18N.locale(), { day: 'numeric', month: 'short' });
+}
+
+function fcDaysFrom(fromIso, toIso) {
+    const parse = (s) => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d); };
+    return Math.round((parse(toIso) - parse(fromIso)) / 86400000);
+}
+
+// "your usual month (Sep–Nov average)"
+function fcUsualLabel(f) {
+    if (!f.history_months) return _t('your usual month');
+    const [y, m] = f.month.split('-').map(Number);
+    const prev = new Date(y, m - 2, 1);
+    const last = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}`;
+    const short = { month: 'short' };
+    return f.history_months === 1
+        ? _t('your usual month ({month})', { month: fcMonthLabel(f.history_start, short) })
+        : _t('your usual month ({from}–{to} average)', { from: fcMonthLabel(f.history_start, short), to: fcMonthLabel(last, short) });
+}
+
+// High / medium / low, from how wide the likely range is (and whether there's history at all).
+function fcConfidence(f) {
+    const projected = fcNum(f.projected_spend);
+    const halfRange = (fcNum(f.projected_high) - fcNum(f.projected_low)) / 2;
+    const rel = projected > 0 ? halfRange / projected : 1;
+    if (!f.history_months || rel > 0.12) return { level: 'low', label: _t('Low confidence') };
+    if (rel > 0.05) return { level: 'medium', label: _t('Medium confidence') };
+    return { level: 'high', label: _t('High confidence') };
+}
+
+function renderMonthForecast(f) {
+    lastForecast = f;
+    const monthName = fcMonthLabel(f.month);
+    const left = fcNum(f.projected_left);
+    const conf = fcConfidence(f);
 
     document.getElementById('forecast-caption').textContent = `(${monthName})`;
-
-    const leftEl = document.getElementById('forecast-left');
-    leftEl.innerHTML = left < 0 ? _t('{amount} short', { amount: crc(-left) }) : _t('{amount} left', { amount: crc(left) });
-    leftEl.classList.toggle('budget-over', left < 0);
-    document.getElementById('forecast-sentence').innerHTML = left < 0
-        ? _t("If the rest of {month} goes like {pace}, you'll spend <strong>{amount} more than you earn</strong>.", { month: monthName, pace: f.history_months ? _t('your usual month') : _t('it has so far'), amount: crc(-left) })
-        : _t("If the rest of {month} goes like {pace}, you'll end with <strong>{amount} to spare</strong>.", { month: monthName, pace: f.history_months ? _t('your usual month') : _t('it has so far'), amount: crc(left) });
-    document.getElementById('forecast-equation').innerHTML = `
-        <div class="budget-eq-row"><span>${_t('Expected income')}</span>${crc(num(f.income_base))}</div>
-        <div class="budget-eq-row"><span>− ${_t('Likely spending')}</span>${crc(num(f.projected_spend))}</div>
-        ${debt > 0 ? `<div class="budget-eq-row"><span>− ${_t('Card debt payment')}</span>${crc(debt)}</div>` : ''}
-        <div class="budget-eq-row budget-eq-total"><span>${left < 0 ? _t('= Short at month end') : _t('= Left at month end')}</span>${crc(left)}</div>
+    document.getElementById('fc-chips').innerHTML = `
+        <span class="fc-chip">${_t('Day {day} of {days}', { day: f.days_elapsed, days: f.days_in_month })}</span>
+        <span class="fc-chip fc-conf-${conf.level}" title="${_t('Based on how wide the likely range is')}">${conf.label}</span>
     `;
 
-    // How much to trust it: pace share grows with the month.
-    const pacePct = Math.round(num(f.pace_weight) * 100);
-    document.getElementById('forecast-confidence').innerHTML = f.history_months > 0 ? `
-        <div class="forecast-confidence-text">
-            <strong>${_t('Day {day} of {days}.', { day: f.days_elapsed, days: f.days_in_month })}</strong>
-            ${_t("This forecast is <strong>{usualPct}% based on {usual}</strong> and {pacePct}% on how you've spent so far in {month}.", { usualPct: 100 - pacePct, usual, pacePct, month: monthName })}
-            ${pacePct < 40 ? _t(`It's early, so treat it as "what happens if this month looks like the last ones" - it gets more accurate as {month} goes on.`, { month: monthName }) : _t("It's leaning on this month's real spending now, so it should be fairly close.")}
+    renderForecastHero(f, monthName, left);
+    renderForecastKpis(f);
+    renderForecastChart(f);
+    renderForecastUpcoming(f);
+    resetForecastWhatIf();
+    renderForecastLines();
+    renderForecastOutlook(f);
+    renderForecastAbout(f, monthName);
+}
+
+function renderForecastHero(f, monthName, left) {
+    const valueEl = document.getElementById('forecast-left');
+    valueEl.innerHTML = left < 0 ? _t('{amount} short', { amount: fcMoney(-left) }) : _t('{amount} left', { amount: fcMoney(left) });
+    valueEl.classList.toggle('is-bad', left < 0);
+    document.getElementById('fc-eyebrow').textContent = _t('At the end of {month}', { month: monthName });
+    document.getElementById('fc-range').innerHTML = _t('Likely between {low} and {high}', {
+        low: fcMoney(fcNum(f.left_low)), high: fcMoney(fcNum(f.left_high)),
+    });
+
+    const everydayRest = fcNum(f.everyday_rest);
+    let sentence = left < 0
+        ? _t("If the rest of {month} goes like {usual}, spending and card payments will come to <strong>{amount} more than your income</strong>.", { month: monthName, usual: fcUsualLabel(f), amount: fcMoney(-left) })
+        : _t("If the rest of {month} goes like {usual}, you'll end with <strong>{amount} to spare</strong>.", { month: monthName, usual: fcUsualLabel(f), amount: fcMoney(left) });
+    if (left < 0 && everydayRest > 0) {
+        const needed = Math.ceil(-left / everydayRest * 100);
+        sentence += ' ' + (needed <= 100
+            ? _t('Cutting everyday spending by <strong>{pct}%</strong> from today would close the gap.', { pct: needed })
+            : _t("Everyday spending alone can't close it - the gap comes from bills, cuotas and card payments."));
+    }
+    document.getElementById('forecast-sentence').innerHTML = sentence;
+
+    const received = fcNum(f.income_received);
+    const base = fcNum(f.income_base);
+    const debt = fcNum(f.total_debt);
+    const row = (label, value, cls = '') => `<div class="budget-eq-row ${cls}"><span>${label}</span>${fcMoney(value)}</div>`;
+    document.getElementById('forecast-equation').innerHTML = `
+        ${row(_t('Expected income'), base)}
+        ${received < base ? `<div class="fc-eq-note">${_t('{amount} logged so far', { amount: fcMoney(received) })}</div>` : ''}
+        ${row('− ' + _t('Already spent'), fcNum(f.spent_so_far))}
+        ${fcNum(f.scheduled_total) > 0 ? row('− ' + _t('Tasa Cero cuotas still to come'), fcNum(f.scheduled_total)) : ''}
+        ${row('− ' + _t('Bills & big buys still expected'), fcNum(f.planned_rest))}
+        ${row('− ' + _t('Everyday spending at your usual pace'), everydayRest)}
+        ${debt > 0 ? row('− ' + _t('Card debt payment'), debt) : ''}
+        ${row(left < 0 ? _t('= Short at month end') : _t('= Left at month end'), left, 'budget-eq-total')}
+    `;
+}
+
+function renderForecastKpis(f) {
+    const safeDay = fcNum(f.safe_per_day);
+    const soFar = fcNum(f.everyday_per_day_so_far);
+    const projected = fcNum(f.projected_spend);
+    const typical = fcNum(f.typical_total);
+    const oneOff = fcNum(f.one_off_total);
+    const committed = fcNum(f.scheduled_total) + fcNum(f.planned_rest);
+    const stat = (label, value, hint, cls = '') => `
+        <div class="dstat ${cls}">
+            <div class="dstat-label">${label}</div>
+            <div class="dstat-value">${value}</div>
+            <div class="dstat-hint">${hint}</div>
+        </div>`;
+
+    let safe;
+    if (safeDay === null) {
+        safe = stat(_t('Safe to spend per day'), '—', _t('The month ends today.'));
+    } else if (safeDay <= 0) {
+        safe = stat(_t('Safe to spend per day'), `<span class="dbad">${fcMoney(0)}</span>`,
+            _t('Bills, cuotas and card payments already use up the month.'));
+    } else {
+        const cls = soFar > safeDay ? 'dbad' : 'dok';
+        safe = stat(_t('Safe to spend per day'), fcMoney(safeDay),
+            _t('On everyday spending, to finish the month at ₡0. So far: <span class="{cls}">{amount}/day</span>.', { cls, amount: fcMoney(soFar) }));
+    }
+
+    let vsUsual = _t('No past month to compare with yet.');
+    if (typical) {
+        const pct = Math.round((projected - typical) / typical * 100);
+        vsUsual = Math.abs(pct) < 3
+            ? _t('About the same as a usual month.')
+            : pct > 0 ? _t('{pct}% more than a usual month ({amount}).', { pct, amount: fcMoney(typical) })
+                      : _t('{pct}% less than a usual month ({amount}).', { pct: -pct, amount: fcMoney(typical) });
+    }
+
+    document.getElementById('fc-kpis').innerHTML =
+        safe +
+        stat(_t('Likely spending this month'), fcMoney(projected), vsUsual) +
+        stat(_t('Already committed'), fcMoney(committed), _t('Bills, big buys and cuotas still to come this month.')) +
+        stat(_t('Spent so far'), fcMoney(fcNum(f.spent_so_far)), oneOff > 0
+            ? _t('Includes {amount} in one-off purchases, not projected forward.', { amount: fcMoney(oneOff) })
+            : _t('Day {day} of {days}', { day: f.days_elapsed, days: f.days_in_month }));
+}
+
+function setForecastCompare(mode) {
+    forecastCompare = mode;
+    document.querySelectorAll('#fc-compare button').forEach(b => b.classList.toggle('active', b.dataset.compare === mode));
+    if (lastForecast) renderForecastChart(lastForecast);
+}
+
+function renderForecastChart(f) {
+    const colors = vizColors();
+    const today = f.days_elapsed;
+    const daily = f.daily || [];
+    const ceiling = fcNum(f.income_base) - fcNum(f.total_debt);
+    const point = (d, key) => ({ x: d.day, y: Math.round(fcNum(d[key])) });
+    const future = daily.filter(d => d.day >= today);
+
+    const series = [
+        { name: _t('Likely range'), type: 'rangeArea', data: future.map(d => ({ x: d.day, y: [Math.round(fcNum(d.low)), Math.round(fcNum(d.high))] })) },
+        { name: _t('Spent'), type: 'line', data: daily.filter(d => d.actual !== null).map(d => point(d, 'actual')) },
+        { name: _t('Forecast'), type: 'line', data: future.map(d => point(d, 'projected')) },
+    ];
+    const compareName = forecastCompare === 'typical' ? _t('Usual month') : _t('Last month');
+    const hasCompare = forecastCompare !== 'none' && daily.length && daily[0][forecastCompare] !== null;
+    if (hasCompare) series.push({ name: compareName, type: 'line', data: daily.map(d => point(d, forecastCompare)) });
+
+    const label = (text) => ({ text, borderColor: 'transparent', style: { background: 'transparent', color: colors.muted, fontSize: '11px' } });
+    renderChart('#fc-chart', {
+        chart: { type: 'rangeArea', height: 320, toolbar: { show: false }, zoom: { enabled: false }, animations: { enabled: false } },
+        series,
+        colors: [colors.spend, colors.spend, colors.spend, colors.muted],
+        fill: { opacity: [0.16, 1, 1, 1] },
+        stroke: { curve: 'straight', width: [0, 2.5, 2, 2], dashArray: [0, 0, 6, 3] },
+        markers: { size: 0, hover: { size: 5 } },
+        dataLabels: { enabled: false },
+        legend: { position: 'top', horizontalAlign: 'left', fontSize: '12px', markers: { size: 5 } },
+        grid: { borderColor: colors.grid, strokeDashArray: 3, xaxis: { lines: { show: false } } },
+        xaxis: {
+            type: 'numeric', min: 1, max: f.days_in_month, tickAmount: Math.min(f.days_in_month - 1, 10),
+            labels: { formatter: (v) => Math.round(v) }, title: { text: _t('Day of the month'), style: { color: colors.muted, fontWeight: 400 } },
+            tooltip: { enabled: false },
+        },
+        yaxis: {
+            min: 0,
+            max: (max) => Math.max(max, ceiling > 0 ? ceiling * 1.05 : max),
+            labels: { formatter: (v) => `₡${Math.round(v / 1000).toLocaleString(I18N.locale())}k` },
+        },
+        tooltip: {
+            shared: true, intersect: false,
+            x: { formatter: (v) => _t('Day {day}', { day: Math.round(v) }) },
+            y: { formatter: (v) => (v === undefined || v === null ? '' : fcPlain(v)) },
+        },
+        annotations: {
+            xaxis: [{ x: today, borderColor: colors.muted, strokeDashArray: 0, label: { ...label(_t('Today')), orientation: 'horizontal', position: 'top' } }],
+            yaxis: ceiling > 0 ? [{ y: ceiling, borderColor: colors.income, strokeDashArray: 4, label: { ...label(_t('Income minus card debt')), position: 'left', textAnchor: 'start', offsetX: 8 } }] : [],
+        },
+    });
+
+    document.getElementById('fc-chart-note').innerHTML = ceiling > 0
+        ? _t('Solid line: what you\'ve spent. Dashed: where it\'s heading, with the likely range shaded. The green line is your income minus card debt payments - ending above it means finishing the month short.')
+        : _t('Solid line: what you\'ve spent. Dashed: where it\'s heading, with the likely range shaded. Log your income in Budgets to see where the month would run out.');
+}
+
+const FC_KIND_ICONS = { cuota: '🗓️', subscription: '🔁', recurring: '🔁', card_payment: '💳' };
+
+function renderForecastUpcoming(f) {
+    const el = document.getElementById('fc-upcoming');
+    const items = f.upcoming || [];
+    if (!items.length) {
+        el.innerHTML = `<p class="dmuted">${_t('Nothing scheduled in the next 30 days. Tasa Cero cuotas, subscriptions, charges that repeat every month and card due dates show up here.')}</p>`;
+        return;
+    }
+    const describe = (i) => {
+        switch (i.kind) {
+            case 'cuota': return _t('Tasa Cero cuota {detail}', { detail: i.detail || '' }).trim();
+            case 'subscription': return _t('Subscription');
+            case 'card_payment': return _t('Card payment due · minimum {amount}', { amount: fcMoney(fcNum(i.minimum)) });
+            default: return i.late ? _t('Repeats monthly · not seen yet this month') : _t('Repeats monthly');
+        }
+    };
+    const when = (i) => {
+        const days = fcDaysFrom(f.today, i.date);
+        if (days < 0 || i.late) return _t('overdue');
+        if (days === 0) return _t('today');
+        if (days === 1) return _t('tomorrow');
+        return _tp(days, 'in {n} day', 'in {n} days', { n: days });
+    };
+    const row = (i) => `
+        <div class="fc-up-row fc-up-${i.kind}">
+            <div class="fc-up-date"><strong>${fcDateLabel(i.date)}</strong><span>${when(i)}</span></div>
+            <div class="fc-up-what">
+                <span class="fc-up-name">${FC_KIND_ICONS[i.kind] || ''} ${escapeHtml(i.name)}</span>
+                <span class="fc-up-kind">${describe(i)}</span>
+            </div>
+            <div class="fc-up-amount">${fcMoney(fcNum(i.amount))}</div>
+        </div>`;
+    const charges = items.filter(i => i.kind !== 'card_payment').reduce((s, i) => s + fcNum(i.amount), 0);
+    const cards = items.filter(i => i.kind === 'card_payment').reduce((s, i) => s + fcNum(i.amount), 0);
+    const shown = items.slice(0, 7);
+    const rest = items.slice(7);
+    el.innerHTML = `
+        ${shown.map(row).join('')}
+        ${rest.length ? `<details class="fc-up-more"><summary>${_tp(rest.length, 'Show {n} more', 'Show {n} more', { n: rest.length })}</summary>${rest.map(row).join('')}</details>` : ''}
+        <div class="fc-up-foot">
+            ${charges > 0 ? `<div>${_t('{amount} in charges - already part of the forecast.', { amount: fcMoney(charges) })}</div>` : ''}
+            ${cards > 0 ? `<div>${_t("{amount} in card payments - not new spending, but the money has to be there on the day.", { amount: fcMoney(cards) })}</div>` : ''}
+        </div>`;
+}
+
+function resetForecastWhatIf() {
+    document.getElementById('fc-cut').value = 0;
+    document.getElementById('fc-purchase').value = '';
+    updateForecastWhatIf();
+}
+
+function updateForecastWhatIf() {
+    const f = lastForecast;
+    if (!f) return;
+    const cut = parseInt(document.getElementById('fc-cut').value, 10) || 0;
+    const purchase = parseFloat(document.getElementById('fc-purchase').value) || 0;
+    document.getElementById('fc-cut-out').textContent = `${cut}%`;
+
+    const left = fcNum(f.projected_left);
+    const everydayRest = fcNum(f.everyday_rest);
+    const daysLeft = f.days_in_month - f.days_elapsed;
+    const saved = everydayRest * cut / 100;
+    const newLeft = left + saved - purchase;
+    const safe = fcNum(f.safe_to_spend);
+    const safeDay = daysLeft > 0 ? Math.max(safe - purchase, 0) / daysLeft : null;
+    const oldSafeDay = fcNum(f.safe_per_day);
+    const changed = cut > 0 || purchase > 0;
+    const cls = (v) => (v < 0 ? 'dbad' : 'dok');
+
+    let lines = `
+        <div class="fc-wi-row"><span>${_t('Month end')}</span>
+            <span>${changed ? `<span class="fc-wi-old">${fcMoney(left)}</span> → ` : ''}<strong class="${cls(newLeft)}">${fcMoney(newLeft)}</strong></span></div>`;
+    if (purchase > 0 && safeDay !== null) {
+        lines += `<div class="fc-wi-row"><span>${_t('Safe to spend per day')}</span>
+            <span><span class="fc-wi-old">${fcMoney(Math.max(oldSafeDay, 0))}</span> → <strong>${fcMoney(safeDay)}</strong></span></div>`;
+    }
+    let advice = '';
+    if (cut > 0) advice += `<p>${_t('Spending {pct}% less on everyday purchases saves about {amount} by month end.', { pct: cut, amount: fcMoney(saved) })}</p>`;
+    if (purchase > 0) {
+        const perDay = oldSafeDay > 0 ? Math.ceil(purchase / oldSafeDay) : null;
+        advice += `<p>${newLeft >= 0
+            ? _t('It fits: you would still end the month {amount} ahead.', { amount: fcMoney(newLeft) })
+            : perDay !== null && perDay <= daysLeft
+                ? _t("It doesn't fit this month as things stand - it equals {days} days of your safe daily amount. Consider waiting until next month or paying it in Tasa Cero cuotas.", { days: perDay })
+                : _t("It doesn't fit this month as things stand. Consider waiting until next month or paying it in Tasa Cero cuotas.")}</p>`;
+    }
+    if (!changed) {
+        advice = `<p class="dmuted">${left < 0 && everydayRest > 0
+            ? _t('Move the slider to see how much a smaller everyday budget closes the gap, or enter a purchase to see whether it fits this month.')
+            : _t('Enter a purchase to see whether it fits this month, or move the slider to see how much you could save.')}</p>`;
+    }
+    document.getElementById('fc-whatif-result').innerHTML = lines + advice;
+}
+
+function setForecastFilter(filter) {
+    forecastFilter = filter;
+    document.querySelectorAll('#fc-filter button').forEach(b => b.classList.toggle('active', b.dataset.filter === filter));
+    renderForecastLines();
+}
+
+function renderForecastLines() {
+    const f = lastForecast;
+    if (!f) return;
+    const attention = (l) => l.status === 'over' || l.status === 'at_risk';
+    const filters = {
+        attention: { test: attention, hint: _t('Categories already over budget or likely to go over at the current pace. Click one to see how it was calculated.') },
+        everyday: { test: l => l.kind === 'everyday', hint: _t("Day-to-day purchases: groceries, eating out, transport... This is the part you can steer - the daily amount is what still fits in each budget.") },
+        planned: { test: l => l.kind === 'planned', hint: _t("Bills and big occasional purchases. Projected from your usual month, not your daily pace, so one rent payment doesn't become thirty.") },
+        all: { test: () => true, hint: _t('Every category with spending or a budget this month.') },
+    };
+    const current = filters[forecastFilter];
+    const lines = f.lines.filter(current.test);
+    document.getElementById('fc-filter-hint').textContent = current.hint;
+
+    const el = document.getElementById('forecast-lines');
+    if (!lines.length) {
+        el.innerHTML = `<p class="fc-empty">${forecastFilter === 'attention'
+            ? _t('✓ Nothing needs attention - every budget is on track.')
+            : _t('Nothing here this month.')}</p>`;
+        return;
+    }
+    el.innerHTML = lines.map(l => forecastLineRow(l, f)).join('');
+}
+
+function forecastStatus(l) {
+    const projected = fcNum(l.projected);
+    const budget = fcNum(l.budget);
+    switch (l.status) {
+        case 'over': return `<span class="fc-pill fc-pill-over">${_t('{amount} over', { amount: fcMoney(fcNum(l.spent_so_far) - budget) })}</span>`;
+        case 'at_risk': return `<span class="fc-pill fc-pill-risk">${_t('May go {amount} over', { amount: fcMoney(projected - budget) })}</span>`;
+        case 'on_track': return `<span class="fc-pill fc-pill-ok">${_t('On track')}</span>`;
+        default: return `<span class="fc-pill">${_t('No budget')}</span>`;
+    }
+}
+
+function forecastLineRow(l, f) {
+    const spent = fcNum(l.spent_so_far);
+    const projected = fcNum(l.projected);
+    const scheduled = fcNum(l.scheduled);
+    const rest = Math.max(projected - spent - scheduled, 0);
+    const budget = fcNum(l.budget);
+    const typical = fcNum(l.typical_month);
+    const scale = Math.max(projected, budget || 0) * 1.08 || 1;
+    const segments = [
+        { cls: 'forecast-spent', value: spent, title: _t('Spent so far: {amount}', { amount: fcPlain(spent) }) },
+        { cls: 'forecast-rest', value: rest, title: _t('Expected rest of month: {amount}', { amount: fcPlain(rest) }) },
+        { cls: 'forecast-cuotas', value: scheduled, title: _t('Tasa Cero cuotas still to be charged: {amount}', { amount: fcPlain(scheduled) }) },
+    ].filter(seg => seg.value > 0);
+
+    let sub = l.kind === 'planned' ? _t('Bills & big buys') : _t('Everyday');
+    if (typical) {
+        const pct = Math.round((projected - typical) / typical * 100);
+        if (Math.abs(pct) >= 10) sub += ' · ' + (pct > 0 ? _t('{pct}% above usual', { pct }) : _t('{pct}% below usual', { pct: -pct }));
+    }
+
+    let steer = '';
+    if (l.kind === 'everyday' && budget !== null && f.days_in_month > f.days_elapsed) {
+        steer = fcNum(l.room_per_day) !== null
+            ? _t('Up to {amount}/day to stay on budget', { amount: fcMoney(fcNum(l.room_per_day)) })
+            : _t('No room left in the budget this month');
+    }
+
+    return `
+        <details class="fc-line">
+            <summary>
+                <span class="fc-line-name">
+                    <span class="category-icon">${escapeHtml(l.category_icon || '')}</span>
+                    <span><span class="fc-line-title">${escapeHtml(_tc(l.category_name))}</span><span class="fc-line-sub">${sub}</span></span>
+                </span>
+                <span class="forecast-bar">
+                    ${segments.map(seg => `<span class="${seg.cls}" style="width: ${seg.value / scale * 100}%" title="${seg.title}"></span>`).join('')}
+                    ${budget !== null ? `<span class="forecast-tick" style="left: ${budget / scale * 100}%" title="${_t('Budget: {amount}', { amount: fcPlain(budget) })}"></span>` : ''}
+                </span>
+                <span class="fc-line-numbers">
+                    <span class="fc-line-amount">${fcMoney(projected)}${budget !== null ? ` <span class="dmuted">/ ${fcMoney(budget)}</span>` : ''}</span>
+                    ${forecastStatus(l)}
+                    ${steer ? `<span class="fc-line-steer">${steer}</span>` : ''}
+                </span>
+            </summary>
+            ${forecastExplain(l)}
+        </details>`;
+}
+
+function forecastExplain(l) {
+    const spent = fcNum(l.spent_so_far);
+    const rest = fcNum(l.rest);
+    const scheduled = fcNum(l.scheduled);
+    const oneOff = fcNum(l.one_off);
+    const budget = fcNum(l.budget);
+    const typical = fcNum(l.typical_month);
+    const w = Math.round(fcNum(l.pace_weight) * 100);
+
+    let restHow;
+    if (l.basis === 'history') {
+        restHow = _t("You usually spend {typical} here in a month and few, larger purchases (like bills) make the daily pace meaningless, so it's your usual month minus what you've already spent.", { typical: fcMoney(typical || 0) });
+    } else if (l.basis === 'pace') {
+        restHow = _t("No past month to compare with, so it's this month's pace: {pace} a month at the rate you're going.", { pace: fcMoney(fcNum(l.pace_month)) });
+    } else {
+        restHow = `${_t('A mix of two guesses:')}
+            <ul>
+                <li>${_t('<strong>Your usual month:</strong> you typically spend {typical} → {rest} still to go <span class="forecast-weight">(counts {pct}%)</span>', { typical: fcMoney(typical), rest: fcMoney(fcNum(l.rest_from_typical)), pct: 100 - w })}</li>
+                <li>${_t(`<strong>This month's pace:</strong> at your current rate it'd be {pace} for the month → {rest} still to go <span class="forecast-weight">(counts {pct}%)</span>`, { pace: fcMoney(fcNum(l.pace_month)), rest: fcMoney(fcNum(l.rest_from_pace)), pct: w })}</li>
+            </ul>`;
+    }
+    return `
+        <div class="forecast-explain">
+            <div class="budget-eq-row"><span>${_t('Spent so far')}</span>${fcMoney(spent)}</div>
+            ${oneOff > 0 ? `<div class="forecast-explain-how">${_t('Includes {amount} in one-off purchases (much bigger than usual here), counted but not projected forward.', { amount: fcMoney(oneOff) })}</div>` : ''}
+            <div class="budget-eq-row"><span>+ ${_t('Expected rest of month')}</span>${fcMoney(rest)}</div>
+            <div class="forecast-explain-how">${restHow}</div>
+            ${scheduled > 0 ? `<div class="budget-eq-row"><span>+ ${_t('Tasa Cero cuotas still to be charged')}</span>${fcMoney(scheduled)}</div>` : ''}
+            <div class="budget-eq-row budget-eq-total"><span>= ${_t('Likely total')}</span>${fcMoney(fcNum(l.projected))}</div>
+            ${budget !== null ? `<div class="budget-eq-row"><span>${_t('Budget (after card debt)')}</span>${fcMoney(budget)}</div>` : ''}
+        </div>`;
+}
+
+function renderForecastOutlook(f) {
+    const el = document.getElementById('fc-outlook');
+    const months = f.outlook || [];
+    if (!months.length) { el.innerHTML = ''; return; }
+    const maxAbs = Math.max(...months.map(m => Math.abs(fcNum(m.left))), 1);
+    const rows = months.map(m => {
+        const left = fcNum(m.left);
+        const width = Math.abs(left) / maxAbs * 50;
+        const ending = m.cuotas_ending.length
+            ? `<div class="fc-ol-note">${_t('Last cuota: {names}', { names: m.cuotas_ending.map(escapeHtml).join(', ') })}</div>` : '';
+        return `
+            <tr>
+                <td><strong>${fcMonthLabel(m.month, { month: 'short', year: 'numeric' })}</strong>${ending}</td>
+                <td class="num">${fcMoney(fcNum(m.income))}</td>
+                <td class="num">${fcMoney(fcNum(m.typical_spend))}</td>
+                <td class="num">${fcNum(m.cuotas) > 0 ? fcMoney(fcNum(m.cuotas)) : '—'}</td>
+                <td class="num">${fcNum(m.debt) > 0 ? fcMoney(fcNum(m.debt)) : '—'}</td>
+                <td class="num"><strong class="${left < 0 ? 'dbad' : 'dok'}">${fcMoney(left)}</strong></td>
+                <td class="fc-ol-bar-cell"><span class="fc-ol-bar"><span class="${left < 0 ? 'neg' : 'pos'}" style="width: ${width}%"></span></span></td>
+            </tr>`;
+    }).join('');
+    const firstLeft = fcNum(months[0].left);
+    const lastLeft = fcNum(months[months.length - 1].left);
+    let note = '';
+    if (lastLeft - firstLeft > 1000) {
+        note = _t('As card debt and cuotas wind down, the monthly balance improves by {amount}.', { amount: fcMoney(lastLeft - firstLeft) });
+    }
+    if (months.every(m => fcNum(m.left) < 0)) {
+        note += ' ' + _t('At your usual spending every month ends short - lowering everyday spending or the card payment plan in Debt is what changes this.');
+    }
+    el.innerHTML = `
+        <div class="fc-table-wrap">
+        <table class="dtable fc-ol-table">
+            <thead><tr>
+                <th>${_t('Month')}</th><th class="num">${_t('Income')}</th><th class="num">${_t('Usual spending')}</th>
+                <th class="num">${_t('Cuotas')}</th><th class="num">${_t('Card debt')}</th><th class="num">${_t('Left')}</th><th></th>
+            </tr></thead>
+            <tbody>${rows}</tbody>
+        </table>
         </div>
-        <div class="forecast-confidence-bar" title="${_t("{usualPct}% usual month, {pacePct}% this month's pace", { usualPct: 100 - pacePct, pacePct })}">
+        ${note ? `<p class="fc-ol-summary">${note.trim()}</p>` : ''}`;
+}
+
+function renderForecastAbout(f, monthName) {
+    const pacePct = Math.round(fcNum(f.pace_weight) * 100);
+    const usual = fcUsualLabel(f);
+    const hasUncategorized = f.lines.some(l => l.category_id === null && fcNum(l.projected) > 0);
+    const received = fcNum(f.income_received);
+
+    let accuracy = `<p>${_t('Once there is a full past month, this section shows how close the forecast came on the same day last month.')}</p>`;
+    const a = f.accuracy;
+    if (a) {
+        const err = Math.abs(fcNum(a.error_pct));
+        const inRange = fcNum(a.actual) >= fcNum(a.low) && fcNum(a.actual) <= fcNum(a.high);
+        accuracy = `<p>${_t('On day {day} of {month}, this forecast said {said} (likely {low}–{high}). The month ended at {actual}: <strong>{pct}% {direction}</strong>.', {
+            day: a.day, month: fcMonthLabel(a.month), said: fcMoney(fcNum(a.said)), low: fcMoney(fcNum(a.low)), high: fcMoney(fcNum(a.high)),
+            actual: fcMoney(fcNum(a.actual)), pct: err.toFixed(0),
+            direction: fcNum(a.error_pct) < 0 ? _t('below what happened') : _t('above what happened'),
+        })} ${inRange ? _t('That was inside the likely range.') : _t('That was outside the likely range - treat the range as a guide, not a promise.')}</p>`;
+    }
+
+    const actions = [
+        _t('<strong>Everyday spending</strong> is the lever: use the daily amounts in "By category" and the "Safe to spend per day" figure.'),
+        _t('<strong>Big purchases</strong> can wait for next month or go into Tasa Cero cuotas - try them in "What if…?" first.'),
+        _t('<strong>Card debt payments</strong> are what you paid toward old balances this month, or your payoff plans in Cards › Payments & plan if that is more; a smaller monthly payment frees money now but costs interest.'),
+    ];
+    if (received < fcNum(f.income_base)) actions.push(_t('<strong>Log your paychecks</strong> in Budgets as they arrive - until then the forecast uses your expected income.'));
+    if (hasUncategorized) actions.push(_t('<strong>Categorize</strong> the uncategorized transactions so each category\'s forecast is right.'));
+
+    document.getElementById('fc-about').innerHTML = `
+        <h4>${_t('What it is')}</h4>
+        <p>${_t('A projection of how {month} ends: what you have already spent, plus the Tasa Cero cuotas already scheduled, plus an estimate of the rest. It is not a budget - it is what happens if nothing changes.', { month: monthName })}</p>
+        <h4>${_t('How the rest is estimated')}</h4>
+        <p>${f.history_months
+            ? _t("Two guesses, blended: {usual}, and this month's pace. Today it is <strong>{usualPct}% usual month, {pacePct}% this month's pace</strong> - early in the month the usual month matters more, by the end your real spending does.", { usual, usualPct: 100 - pacePct, pacePct })
+            : _t("There's no full past month to compare with yet, so this is based only on how you've spent so far in {month}.", { month: monthName })}</p>
+        <div class="forecast-confidence-bar" title="${_t('{usualPct}% usual month, {pacePct}% this month\'s pace', { usualPct: 100 - pacePct, pacePct })}">
             <span class="forecast-conf-usual" style="width: ${100 - pacePct}%"></span>
             <span class="forecast-conf-pace" style="width: ${pacePct}%"></span>
         </div>
-        <div class="forecast-confidence-labels"><span>${_t('Your usual month')}</span><span>${_t("This month's pace")}</span></div>
-    ` : `<div class="forecast-confidence-text"><strong>${_t('Day {day} of {days}.', { day: f.days_elapsed, days: f.days_in_month })}</strong> ${_t("There's no full past month to compare with yet, so this is based only on how you've spent so far in {month}.", { month: monthName })}</div>`;
+        <ul class="fc-about-list">
+            <li>${_t('<strong>Everyday</strong> categories (many small purchases) follow the blend above. <strong>Bills & big buys</strong> (fewer than 3 purchases a month) use the usual month only.')}</li>
+            <li>${_t('<strong>One-off purchases</strong> - several times bigger than usual for their category - count as spent but are not multiplied by the pace.')}</li>
+            <li>${_t('The <strong>likely range</strong> comes from how much the rest of the month varied in past months. It narrows as the month goes on.')}</li>
+            <li>${_t('<strong>Safe to spend per day</strong> is income, minus card debt payments, what you already spent, cuotas and expected bills - divided by the days left.')}</li>
+        </ul>
+        <h4>${_t('How accurate has it been?')}</h4>
+        ${accuracy}
+        <h4>${_t('What you can do about it')}</h4>
+        <ul class="fc-about-list">${actions.map(x => `<li>${x}</li>`).join('')}</ul>
+    `;
+}
 
-    const statusText = (l) => {
-        const projected = num(l.projected);
-        const budget = l.budget === null ? null : num(l.budget);
-        switch (l.status) {
-            case 'over': return `<span class="forecast-status status-over">${_t('⛔ Already {amount} over budget', { amount: crc(num(l.spent_so_far) - budget) })}</span>`;
-            case 'at_risk': return `<span class="forecast-status status-risk">${_t('⚠ Likely to go {amount} over', { amount: crc(projected - budget) })}</span>`;
-            case 'on_track': return budget - projected < Math.max(1000, budget * 0.01)
-                ? `<span class="forecast-status status-ok">${_t('✓ Right at budget')}</span>`
-                : `<span class="forecast-status status-ok">${_t('✓ On track, about {amount} to spare', { amount: crc(budget - projected) })}</span>`;
-            default: return `<span class="forecast-status status-none">${_t('No budget set')}</span>`;
-        }
+// Spending habits & the path from saving to investing. Amounts are CRC-equivalent
+// (USD converted at the Budgets rate) so one number answers "how much".
+let lastInsights = null;
+let lastCostOfDebt = null;
+let currentAnalyticsPreset = '30d';
+
+// Chart series colors (validated pair, light/dark steps): spending blue, income green.
+function vizColors() {
+    const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+    return dark
+        ? { spend: '#338ced', income: '#0aac23', usd: '#e76624', grid: '#374151', muted: '#9CA3AF' }
+        : { spend: '#257de0', income: '#008a17', usd: '#f47230', grid: '#E5E7EB', muted: '#6B7280' };
+}
+
+// Whole colones - analytics are about patterns, not cents.
+const crcRound = (v) => `₡${Math.round(Math.abs(parseFloat(v) || 0)).toLocaleString(I18N.locale())}`;
+const crcShort = (v) => {
+    const n = Math.abs(parseFloat(v) || 0);
+    if (n >= 1e6) return `₡${(n / 1e6).toLocaleString(I18N.locale(), { maximumFractionDigits: 1 })}M`;
+    if (n >= 1e3) return `₡${Math.round(n / 1e3).toLocaleString(I18N.locale())}k`;
+    return `₡${Math.round(n)}`;
+};
+// Bank names arrive in CAPS ("PRICE SMART") - show them as "Price Smart".
+// Known acronyms (ICE, CR, BV...) stay upper-case.
+const niceName = (name) => {
+    if (!name || name !== name.toUpperCase()) return name || '';
+    return name.toLowerCase().replace(/(^|[\s(\-*/,])([a-záéíóúñ])/g, (m, p, c) => p + c.toUpperCase())
+        .replace(/\b([a-z]\.){2,}/gi, (m) => m.toUpperCase())          // I.C.E.
+        .replace(/([A-Z]\.)([a-z])/g, (m, a, c) => a + c.toUpperCase())   // C.N.F.L.Paguelo
+        .replace(/\b(cr|bv|usd|ice|aya|bac|llc|pbc|sa|sjo|dlc)\b/gi, (m) => m.toUpperCase());
+};
+// Long lists show the first few, with a "show all" toggle that survives re-renders.
+const expandedLists = new Set();
+const LIST_LIMIT = 6;
+function listToggle(key, total) {
+    if (total <= LIST_LIMIT) return '';
+    return `<button type="button" class="an-more" onclick="toggleList('${key}')">${
+        expandedLists.has(key) ? _t('Show less') : _t('Show all ({n})', { n: total })}</button>`;
+}
+function toggleList(key) {
+    expandedLists.has(key) ? expandedLists.delete(key) : expandedLists.add(key);
+    if (lastInsights) { renderCategoryBars(lastInsights); renderRecurring(lastInsights); renderHabitLists(lastInsights); }
+}
+
+const money = (v) => `<span class="money-value">${crcRound(v)}</span>`;
+const pct = (v) => `${Math.round(v * 100)}%`;
+// Change vs before: "18%" for normal moves, "×19" when it multiplied.
+const changeLabel = (ch) => Math.abs(ch) >= 2 ? `×${(1 + ch).toLocaleString(I18N.locale(), { maximumFractionDigits: 1 })}` : pct(Math.abs(ch));
+
+// ---- Personalization: thresholds (localStorage) and hidden recurring charges
+const ANALYTICS_PREF_DEFAULTS = { small: 5000, frequent: 3, recMonths: 3, recVariation: 25 };
+
+function loadJSON(key, fallback) {
+    try { return { ...fallback, ...JSON.parse(localStorage.getItem(key) || '{}') }; } catch (e) { return { ...fallback }; }
+}
+function analyticsPrefs() { return loadJSON('analyticsPrefs', ANALYTICS_PREF_DEFAULTS); }
+function hiddenRecurring() {
+    try { return JSON.parse(localStorage.getItem('hiddenRecurring') || '[]'); } catch (e) { return []; }
+}
+function saveHiddenRecurring(list) {
+    try { localStorage.setItem('hiddenRecurring', JSON.stringify(list)); } catch (e) { /* private mode */ }
+}
+
+function toggleAnalyticsSettings(force) {
+    const panel = document.getElementById('an-settings');
+    panel.hidden = force === undefined ? !panel.hidden : !force;
+    document.getElementById('an-settings-btn').setAttribute('aria-expanded', String(!panel.hidden));
+}
+
+function fillAnalyticsSettings() {
+    const p = analyticsPrefs();
+    document.getElementById('pref-small').value = p.small;
+    document.getElementById('pref-frequent').value = p.frequent;
+    document.getElementById('pref-rec-months').value = p.recMonths;
+    document.getElementById('pref-rec-variation').value = p.recVariation;
+}
+
+function applyAnalyticsPrefs() {
+    const n = (id, min, max) => Math.min(max, Math.max(min, parseFloat(document.getElementById(id).value) || min));
+    const prefs = {
+        small: n('pref-small', 500, 1e7),
+        frequent: Math.round(n('pref-frequent', 2, 50)),
+        recMonths: Math.round(n('pref-rec-months', 2, 6)),
+        recVariation: n('pref-rec-variation', 5, 100),
     };
+    try { localStorage.setItem('analyticsPrefs', JSON.stringify(prefs)); } catch (e) { /* private mode */ }
+    loadAnalytics(currentAnalyticsFilters);
+}
 
-    const explain = (l) => {
-        const spent = num(l.spent_so_far);
-        const rest = num(l.rest);
-        const scheduled = num(l.scheduled);
-        const projected = num(l.projected);
-        const budget = l.budget === null ? null : num(l.budget);
-        const typical = l.typical_month === null ? null : num(l.typical_month);
-        const w = Math.round(num(l.pace_weight) * 100);
+function resetAnalyticsPrefs() {
+    try { localStorage.removeItem('analyticsPrefs'); } catch (e) { /* private mode */ }
+    saveHiddenRecurring([]);
+    fillAnalyticsSettings();
+    loadAnalytics(currentAnalyticsFilters);
+}
 
-        let restHow;
-        if (l.basis === 'history') {
-            restHow = _t("You usually spend {typical} here in a month and few, larger purchases (like bills) make the daily pace meaningless, so it's your usual month minus what you've already spent.", { typical: crc(typical) });
-        } else if (l.basis === 'pace') {
-            restHow = _t("No past month to compare with, so it's this month's pace: {pace} a month at the rate you're going.", { pace: crc(num(l.pace_month)) });
-        } else {
-            restHow = `${_t('A mix of two guesses:')}
-                <ul>
-                    <li>${_t('<strong>Your usual month:</strong> you typically spend {typical} → {rest} still to go <span class="forecast-weight">(counts {pct}%)</span>', { typical: crc(typical), rest: crc(num(l.rest_from_typical)), pct: 100 - w })}</li>
-                    <li>${_t(`<strong>This month's pace:</strong> at your current rate it'd be {pace} for the month → {rest} still to go <span class="forecast-weight">(counts {pct}%)</span>`, { pace: crc(num(l.pace_month)), rest: crc(num(l.rest_from_pace)), pct: w })}</li>
-                </ul>`;
-        }
+async function saveAnalyticsRate() {
+    const rate = parseFloat(document.getElementById('an-usd-rate').value);
+    if (!(rate > 0)) {
+        showNotification(_t('Enter a rate greater than 0'), 'error');
+        return;
+    }
+    try {
+        await API.Budgets.updateSettings({ usd_to_crc_rate: rate });
+        lastCostOfDebt = null;   // its CRC totals use the rate too
+        showNotification(_t('Dollar rate updated'), 'success');
+        await loadAnalytics(currentAnalyticsFilters);
+    } catch (error) {
+        console.error('Failed to save rate:', error);
+        showNotification(_t('Failed: {error}', { error: _t(error.message) }), 'error');
+    }
+}
 
-        return `
-            <div class="forecast-explain">
-                <div class="budget-eq-row"><span>${_t('Spent so far')}</span>${crc(spent)}</div>
-                <div class="budget-eq-row"><span>+ ${_t('Expected rest of month')}</span>${crc(rest)}</div>
-                <div class="forecast-explain-how">${restHow}</div>
-                ${scheduled > 0 ? `<div class="budget-eq-row"><span>+ ${_t('Tasa Cero cuotas still to be charged')}</span>${crc(scheduled)}</div>` : ''}
-                <div class="budget-eq-row budget-eq-total"><span>= ${_t('Likely total')}</span>${crc(projected)}</div>
-                ${budget !== null ? `<div class="budget-eq-row"><span>${_t('Budget (after card debt)')}</span>${crc(budget)}</div>` : ''}
-            </div>
-        `;
-    };
+// "?" next to each section title: a short in-place explanation of what it shows
+// and how to use it. Keys match data-help on the card titles.
+const ANALYTICS_HELP = {
+    cashflow: "Income logged (or the expected income from Budgets when a month has none) against purchases. The gap is what could be saved. Log every paycheck and bonus in Transactions → Income to make it real. Use it once a month: if spending passes income, the difference is going on the card.",
+    categories: "Spending per category in the range, with the change against the previous period of the same length (▲ up, ▼ down, ×N multiplied). The category that keeps going up is the one to give a limit in Budgets. If a lot lands in \"Uncategorized\", add rules in Categories.",
+    recurring: "Charges from the same place with a similar amount in several of the last 6 months: subscriptions, insurance, services. Review them monthly - cancelling one you don't use is a permanent saving. Hide the ones you know are fixed (like rent) so they don't inflate the total. Tune what counts as recurring in Adjust.",
+    small: "Purchases under the threshold (Adjust to change it). Each one is small, together they're a real monthly amount - the easiest lever because cutting them doesn't take big sacrifices.",
+    frequent: "Places visited several times in the range (Adjust sets how many). The \"≈ per month\" estimate shows what the habit costs. Good candidates for a weekly limit.",
+    weekday: "Average spent on each day of the week in the range. A peak on a day tells when to be careful (or which day a big fixed payment lands).",
+    largest: "The 3 biggest purchases in the range, to tell an expensive month caused by one-off purchases from one caused by habits.",
+    monthly: "Spending per month in each currency, each with its own scale. Watch whether dollar spending grows - with a moving exchange rate, it's a risk.",
+    cards: "How much goes on each card. Concentrate spending on the card with the best benefits and avoid carrying a balance on the one with the highest interest.",
+    plan: "The usual order to go from saving to investing: spend less than you earn, pay off expensive debt (its interest beats almost any investment), build an emergency fund, then invest automatically every month. Steps turn green when your data shows they're done.",
+};
 
-    const row = (l) => {
-        const spent = num(l.spent_so_far);
-        const projected = num(l.projected);
-        const scheduled = num(l.scheduled);
-        const rest = Math.max(projected - spent - scheduled, 0);
-        const budget = l.budget === null ? null : num(l.budget);
-        const scale = Math.max(projected, budget || 0) * 1.08 || 1;
-        const segments = [
-            { cls: 'forecast-spent', value: spent, title: _t('Spent so far: {amount}', { amount: `₡${Math.round(spent).toLocaleString(I18N.locale())}` }) },
-            { cls: 'forecast-rest', value: rest, title: _t('Expected rest of month: {amount}', { amount: `₡${Math.round(rest).toLocaleString(I18N.locale())}` }) },
-            { cls: 'forecast-cuotas', value: scheduled, title: _t('Tasa Cero cuotas still to be charged: {amount}', { amount: `₡${Math.round(scheduled).toLocaleString(I18N.locale())}` }) },
-        ].filter(seg => seg.value > 0);
-        return `
-            <details class="forecast-line">
-                <summary>
-                    <span class="budget-category">
-                        <span class="forecast-chevron">▸</span>
-                        <span class="category-icon">${escapeHtml(l.category_icon || '')}</span>
-                        ${escapeHtml(_tc(l.category_name))}
-                    </span>
-                    <span class="forecast-bar">
-                        ${segments.map(seg => `<span class="${seg.cls}" style="width: ${seg.value / scale * 100}%" title="${seg.title}"></span>`).join('')}
-                        ${budget !== null ? `<span class="forecast-tick" style="left: ${budget / scale * 100}%" title="${_t('Budget: {amount}', { amount: `₡${Math.round(budget).toLocaleString(I18N.locale())}` })}"></span>` : ''}
-                    </span>
-                    <span class="forecast-numbers">
-                        <span>${_t('Likely {amount}', { amount: crc(projected) })}${budget !== null ? _t(' of {amount} budget', { amount: crc(budget) }) : ''}</span>
-                        ${statusText(l)}
-                    </span>
-                </summary>
-                ${explain(l)}
-            </details>
-        `;
-    };
-
-    const groups = [
-        { title: _t('⚠ Needs attention'), lines: f.lines.filter(l => l.status === 'over' || l.status === 'at_risk') },
-        { title: _t('✓ On track'), lines: f.lines.filter(l => l.status === 'on_track') },
-        { title: _t('No budget'), lines: f.lines.filter(l => l.status === 'no_budget'),
-          hint: _t('Not in any budget, but still counted in your likely spending above.') },
-    ].filter(g => g.lines.length > 0);
-
-    document.getElementById('forecast-lines').innerHTML = groups.map(g => `
-        <div class="forecast-group">
-            <h4>${g.title} <span class="section-caption">(${g.lines.length})</span></h4>
-            ${g.hint ? `<p class="field-hint">${g.hint}</p>` : ''}
-            ${g.lines.map(row).join('')}
-        </div>
-    `).join('');
+function initAnalyticsHelp() {
+    document.querySelectorAll('#view-analytics [data-help]').forEach(h => {
+        if (h.querySelector('.an-help')) return;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'an-help';
+        btn.textContent = '?';
+        btn.setAttribute('aria-label', _t('What is this?'));
+        btn.setAttribute('aria-expanded', 'false');
+        btn.onclick = () => {
+            const card = h.closest('.an-card');
+            let box = card.querySelector('.an-help-text');
+            if (box) { box.remove(); btn.setAttribute('aria-expanded', 'false'); return; }
+            box = document.createElement('p');
+            box.className = 'an-help-text';
+            box.textContent = _t(ANALYTICS_HELP[h.dataset.help]);
+            h.insertAdjacentElement('afterend', box);
+            btn.setAttribute('aria-expanded', 'true');
+        };
+        h.appendChild(btn);
+    });
 }
 
 async function loadAnalytics(filters = {}) {
     try {
         currentAnalyticsFilters = filters;
-        const { start_date, end_date } = filters;
-
-        // CRC and USD are fetched and rendered as separate series/charts
-        // everywhere - summing them together isn't meaningful (different
-        // currencies), so no single-currency toggle is needed.
-        const [
-            dailyCrc, dailyUsd,
-            monthlyData,
-            categoryCrc, categoryUsd,
-            merchantsCrc, merchantsUsd,
-            cardData,
-        ] = await Promise.all([
-            API.Analytics.getDailySpending({ currency: 'CRC', start_date, end_date }),
-            API.Analytics.getDailySpending({ currency: 'USD', start_date, end_date }),
-            API.Analytics.getMonthlyTrends(6),
-            API.Analytics.getSpendingByCategory({ currency: 'CRC', start_date, end_date }),
-            API.Analytics.getSpendingByCategory({ currency: 'USD', start_date, end_date }),
-            API.Analytics.getTopMerchants({ currency: 'CRC', start_date, end_date, limit: 10 }),
-            API.Analytics.getTopMerchants({ currency: 'USD', start_date, end_date, limit: 10 }),
-            API.Analytics.getSpendingByCard({ start_date, end_date }),
+        initAnalyticsHelp();
+        const p = analyticsPrefs();
+        const [ins, debt] = await Promise.all([
+            API.Analytics.getInsights({
+                ...filters,
+                small_threshold: p.small,
+                frequent_min_visits: p.frequent,
+                recurring_min_months: p.recMonths,
+                recurring_max_variation: p.recVariation / 100,
+            }),
+            lastCostOfDebt ? Promise.resolve(lastCostOfDebt) : API.Analytics.getCostOfDebt().catch(() => null),
         ]);
-
-        renderDailySpendingChart(dailyCrc, dailyUsd);
-        renderMonthlyTrendsChart(monthlyData);
-        renderCategoryPieChart(categoryCrc, '#chart-category-pie-crc', 'CRC');
-        renderCategoryPieChart(categoryUsd, '#chart-category-pie-usd', 'USD');
-        renderTopMerchantsChart(merchantsCrc, '#chart-top-merchants-crc', 'CRC');
-        renderTopMerchantsChart(merchantsUsd, '#chart-top-merchants-usd', 'USD');
-        renderSpendingByCardChart(cardData);
+        lastInsights = ins;
+        lastCostOfDebt = debt;
+        renderInsights(ins, debt);
+        await loadCurrencyCharts(filters);
     } catch (error) {
         console.error('Failed to load analytics:', error);
         showNotification(_t('Failed to load analytics'), 'error');
     }
 }
 
+function renderInsights(ins, debt) {
+    const num = parseFloat;
+    document.querySelectorAll('#view-analytics [data-preset]').forEach(b =>
+        b.classList.toggle('active', b.dataset.preset === currentAnalyticsPreset));
+    document.getElementById('an-range-label').textContent =
+        `${formatDate(ins.start_date)} – ${formatDate(ins.end_date)} · ${_tp(ins.days, '{n} day', '{n} days', { n: ins.days })}`;
+
+    // ---- KPIs
+    const total = num(ins.total);
+    const prev = num(ins.previous_total);
+    const change = prev > 0 ? (total - prev) / prev : null;
+    const delta = change === null ? '' : `<span class="an-delta ${change > 0 ? 'up' : 'down'}">${change > 0 ? '▲' : '▼'} ${changeLabel(change)}</span>`;
+    document.getElementById('an-kpis').innerHTML = `
+        <div class="an-kpi an-kpi-main">
+            <div class="an-kpi-label">${_t('Spent')}</div>
+            <div class="an-kpi-value">${money(total)}</div>
+            <div class="an-kpi-sub">${delta} ${change === null ? '' : _t('vs the previous {n} days', { n: ins.days })}</div>
+        </div>
+        <div class="an-kpi">
+            <div class="an-kpi-label">${_t('Per day')}</div>
+            <div class="an-kpi-value">${money(ins.daily_average)}</div>
+            <div class="an-kpi-sub">${_t('≈ {amount} a month at this pace', { amount: money(num(ins.daily_average) * 30) })}</div>
+        </div>
+        <div class="an-kpi">
+            <div class="an-kpi-label">${_t('Average purchase')}</div>
+            <div class="an-kpi-value">${money(ins.average_ticket)}</div>
+            <div class="an-kpi-sub">${_tp(ins.count, '{n} purchase', '{n} purchases', { n: ins.count })}</div>
+        </div>
+        <div class="an-kpi">
+            <div class="an-kpi-label">${_t('On weekends')}</div>
+            <div class="an-kpi-value">${pct(num(ins.weekend_share))}</div>
+            <div class="an-kpi-sub">${_t('of spending (2 of 7 days = 29%)')}</div>
+        </div>
+    `;
+
+    const rate = parseFloat(ins.usd_to_crc_rate);
+    document.getElementById('an-rate-chip').textContent = `US$1 = ₡${rate.toLocaleString(I18N.locale(), { maximumFractionDigits: 2 })}`;
+    document.getElementById('an-usd-rate').value = rate;
+    fillAnalyticsSettings();
+
+    renderCashflow(ins);
+    renderWeekdays(ins);
+    renderHabitLists(ins);
+    renderCategoryBars(ins);
+    renderRecurring(ins);
+    renderSavingSteps(ins, debt);
+
+    const monthly = document.getElementById('calc-monthly');
+    if (!monthly.dataset.touched) {
+        // Start from 10% of expected income - a common first target.
+        const income = num(ins.expected_monthly_income) || 0;
+        monthly.value = income > 0 ? Math.round(income * 0.1 / 5000) * 5000 : 50000;
+    }
+    monthly.oninput = () => { monthly.dataset.touched = '1'; renderInvestCalc(); };
+    renderInvestCalc();
+    prefillCalculators(ins, debt);
+    setCalculator(localStorage.getItem('analyticsCalc') || 'cdp');
+}
+
+function monthName(ym, style = 'short') {
+    const [y, m] = ym.split('-').map(Number);
+    return new Date(y, m - 1, 1).toLocaleString(I18N.locale(), { month: style });
+}
+
+function renderCashflow(ins) {
+    const num = parseFloat;
+    const months = ins.months;
+    const c = vizColors();
+    const lede = document.getElementById('an-cashflow-lede');
+    const note = document.getElementById('an-cashflow-note');
+    if (months.length === 0) {
+        lede.textContent = '';
+        document.getElementById('chart-cashflow').innerHTML = `<p class="empty-state-text">${_t('No data yet')}</p>`;
+        return;
+    }
+
+    // Full months only for the average (the current month is still running).
+    const full = months.slice(0, -1).length ? months.slice(0, -1) : months;
+    const avgSpent = full.reduce((a, m) => a + num(m.spent), 0) / full.length;
+    const avgIncome = full.reduce((a, m) => a + num(m.income), 0) / full.length;
+    const gap = avgIncome - avgSpent;
+    lede.innerHTML = avgIncome <= 0
+        ? _t('Log income in Budgets to see how much is left each month.')
+        : gap >= 0
+            ? _t('On average <strong>{spent}</strong> goes out of <strong>{income}</strong> coming in: about <strong>{gap} a month ({rate})</strong> could be saved.', {
+                spent: money(avgSpent), income: money(avgIncome), gap: money(gap), rate: pct(gap / avgIncome) })
+            : _t('On average <strong>{spent}</strong> goes out of <strong>{income}</strong> coming in: <strong>{gap} a month more than what comes in</strong>, which usually ends up as card debt.', {
+                spent: money(avgSpent), income: money(avgIncome), gap: money(-gap) });
+    note.textContent = months.some(m => m.income_estimated)
+        ? _t('Months without logged income use the expected income from Budgets. The current month is still running and is left out of the average.')
+        : _t('The current month is still running and is left out of the average.');
+
+    renderChart('#chart-cashflow', {
+        chart: { type: 'bar', height: 280, toolbar: { show: false }, fontFamily: 'inherit' },
+        series: [
+            { name: _t('Income'), data: months.map(m => Math.round(num(m.income))) },
+            { name: _t('Spending'), data: months.map(m => Math.round(num(m.spent))) },
+        ],
+        colors: [c.income, c.spend],
+        plotOptions: { bar: { columnWidth: '58%', borderRadius: 4, borderRadiusApplication: 'end' } },
+        stroke: { show: true, width: 2, colors: ['transparent'] },
+        dataLabels: { enabled: false },
+        xaxis: { categories: months.map(m => monthName(m.month)), axisBorder: { show: false }, axisTicks: { show: false } },
+        yaxis: { labels: { formatter: crcShort } },
+        grid: { borderColor: c.grid, strokeDashArray: 3 },
+        legend: { position: 'top', horizontalAlign: 'left', markers: { shape: 'circle' } },
+        tooltip: {
+            shared: true, intersect: false,
+            y: { formatter: (v, { seriesIndex, dataPointIndex }) => {
+                const m = months[dataPointIndex];
+                const extra = seriesIndex === 0 && m.income_estimated ? ` (${_t('expected')})` : '';
+                return `${crcRound(v)}${extra}`;
+            } },
+        },
+    });
+}
+
+function renderWeekdays(ins) {
+    const num = parseFloat;
+    const c = vizColors();
+    // Monday-first, labelled in the UI language.
+    const names = [...Array(7)].map((_, i) =>
+        new Date(2024, 0, 1 + i).toLocaleDateString(I18N.locale(), { weekday: 'short' }));
+    const avgs = ins.weekdays.map(w => num(w.average));
+    const top = avgs.indexOf(Math.max(...avgs));
+    const fullNames = [...Array(7)].map((_, i) =>
+        new Date(2024, 0, 1 + i).toLocaleDateString(I18N.locale(), { weekday: 'long' }));
+    document.getElementById('an-weekday-lede').innerHTML = Math.max(...avgs) > 0
+        ? _t('<strong>{day}</strong> is the heaviest day: {amount} on average.', { day: fullNames[top], amount: money(avgs[top]) })
+        : '';
+
+    renderChart('#chart-weekday', {
+        chart: { type: 'bar', height: 230, toolbar: { show: false }, fontFamily: 'inherit' },
+        series: [{ name: _t('Average spent'), data: avgs.map(Math.round) }],
+        colors: [({ dataPointIndex }) => dataPointIndex === top ? c.spend : `${c.spend}66`],
+        plotOptions: { bar: { columnWidth: '55%', borderRadius: 4, borderRadiusApplication: 'end' } },
+        dataLabels: { enabled: false },
+        xaxis: { categories: names, axisBorder: { show: false }, axisTicks: { show: false } },
+        yaxis: { labels: { formatter: crcShort } },
+        grid: { borderColor: c.grid, strokeDashArray: 3 },
+        tooltip: { y: { formatter: (v, { dataPointIndex }) =>
+            `${crcRound(v)} · ${_tp(ins.weekdays[dataPointIndex].count, '{n} purchase', '{n} purchases', { n: ins.weekdays[dataPointIndex].count })}` } },
+    });
+}
+
+function renderHabitLists(ins) {
+    const num = parseFloat;
+    const total = num(ins.total) || 1;
+
+    document.getElementById('an-frequent-lede').textContent =
+        _t('Places visited {n}+ times in this range - small amounts that add up.', { n: analyticsPrefs().frequent });
+    const freq = expandedLists.has('freq') ? ins.frequent : ins.frequent.slice(0, LIST_LIMIT);
+    document.getElementById('an-frequent').innerHTML = ins.frequent.length ? freq.map(m => `
+        <div class="an-row">
+            <div class="an-row-main">
+                <div class="an-row-title">${escapeHtml(niceName(m.name))}</div>
+                <div class="an-row-sub">${_t('{n} visits · {avg} each', { n: m.visits, avg: money(m.average) })}</div>
+            </div>
+            <div class="an-row-value">
+                ${money(m.total)}
+                ${ins.days >= 28 ? `<div class="an-row-sub">${_t('≈ {amount}/month', { amount: money(m.per_month) })}</div>` : ''}
+            </div>
+        </div>`).join('') + listToggle('freq', ins.frequent.length)
+        : `<p class="empty-state-text">${_t('No place repeats {n}+ times in this range.', { n: analyticsPrefs().frequent })}</p>`;
+
+    const small = num(ins.small_total);
+    const perMonth = small / ins.days * 30;
+    document.getElementById('an-small').innerHTML = `
+        <div class="an-big">${money(small)}</div>
+        <p class="an-lede">${_t('{n} purchases under {limit} - {share} of the spending in this range.', {
+            n: ins.small_count, limit: crcRound(ins.small_threshold), share: pct(small / total) })}</p>
+        ${ins.days < 14 ? '' : `<div class="an-callout">${_t('At this pace that is <strong>{month}</strong> a month, or <strong>{year}</strong> a year. Halving it would free {half} a month.', {
+            month: money(perMonth), year: money(perMonth * 12), half: money(perMonth / 2) })}</div>`}
+    `;
+
+    document.getElementById('an-largest').innerHTML = ins.largest.length ? ins.largest.map(p => `
+        <div class="an-row">
+            <div class="an-row-main">
+                <div class="an-row-title">${escapeHtml(niceName(p.name) || _t('Unknown'))}</div>
+                <div class="an-row-sub">${formatDate(p.date)} · ${_t('{share} of the range', { share: pct(num(p.amount) / total) })}</div>
+            </div>
+            <div class="an-row-value">${money(p.amount)}</div>
+        </div>`).join('') : `<p class="empty-state-text">${_t('No purchases in this range')}</p>`;
+}
+
+function renderCategoryBars(ins) {
+    const num = parseFloat;
+    const cats = ins.categories.filter(c => num(c.amount) > 0);
+    const max = Math.max(...cats.map(c => num(c.amount)), 1);
+
+    // Biggest increase vs the previous period, in colones.
+    const movers = ins.categories
+        .map(c => ({ ...c, diff: num(c.amount) - num(c.previous_amount) }))
+        .filter(c => num(c.previous_amount) > 0)
+        .sort((a, b) => b.diff - a.diff);
+    document.getElementById('an-categories-lede').innerHTML = movers.length && movers[0].diff > 0
+        ? _t('<strong>{name}</strong> grew the most: {amount} more than the previous {n} days.', {
+            name: escapeHtml(_tc(movers[0].name)), amount: money(movers[0].diff), n: ins.days })
+        : _t('Share of spending, compared with the previous {n} days.', { n: ins.days });
+
+    const visible = expandedLists.has('cats') ? cats : cats.slice(0, LIST_LIMIT);
+    document.getElementById('an-categories').innerHTML = cats.length ? visible.map(c => {
+        const amount = num(c.amount);
+        const before = num(c.previous_amount);
+        const ch = before > 0 ? (amount - before) / before : null;
+        // Only changes worth noticing get a mark; small wiggles stay quiet.
+        const delta = ch !== null && Math.abs(ch) >= 0.15
+            ? `<span class="an-delta ${ch > 0 ? 'up' : 'down'}">${ch > 0 ? '↑' : '↓'} ${changeLabel(ch)}</span>` : '';
+        return `
+            <div class="an-bar-row" title="${escapeHtml(_t('Previous {n} days: {amount}', { n: ins.days, amount: crcRound(before) }))}">
+                <div class="an-bar-label">
+                    <span>${escapeHtml(c.icon || '')} ${escapeHtml(_tc(c.name))}</span>
+                    <span class="an-bar-nums">${delta}${money(amount)}</span>
+                </div>
+                <div class="an-bar-track"><span class="an-bar-fill" style="width:${amount / max * 100}%"></span></div>
+            </div>`;
+    }).join('') + listToggle('cats', cats.length) : `<p class="empty-state-text">${_t('No purchases in this range')}</p>`;
+}
+
+function renderRecurring(ins) {
+    const num = parseFloat;
+    const hidden = hiddenRecurring();
+    const shown = ins.recurring.filter(r => !hidden.includes(r.name.toUpperCase()));
+    const yearly = shown.reduce((a, r) => a + num(r.yearly), 0);
+    const p = analyticsPrefs();
+    document.getElementById('an-recurring-lede').innerHTML = shown.length
+        ? _t('Same place, similar amount, {m}+ of the last 6 months: <strong>{year} a year</strong>. Worth checking which ones are still needed.', { m: p.recMonths, year: money(yearly) })
+        : _t('Nothing repeats monthly yet - it needs a few months of history.');
+    const visible = expandedLists.has('rec') ? shown : shown.slice(0, LIST_LIMIT);
+    document.getElementById('an-recurring').innerHTML = visible.map(r => `
+        <div class="an-row" title="${escapeHtml(_t('{n} months · last {date}', { n: r.months, date: formatDate(r.last_date) }))} · ${escapeHtml(crcRound(r.yearly))}/${_t('yr')}">
+            <div class="an-row-main">
+                <span class="an-row-title">${escapeHtml(niceName(r.name))}</span>
+                <button type="button" class="an-row-link" data-name="${escapeHtml(r.name)}" onclick="hideRecurring(this.dataset.name)">${_t('Hide')}</button>
+            </div>
+            <div class="an-row-value">${money(r.monthly)}<span class="an-muted">/${_t('mo')}</span></div>
+        </div>`).join('') + listToggle('rec', shown.length);
+
+    const foot = document.getElementById('an-hidden-recurring');
+    foot.innerHTML = hidden.length
+        ? `${escapeHtml(_tp(hidden.length, '{n} recurring charge hidden', '{n} recurring charges hidden', { n: hidden.length }))} ·
+           <button type="button" class="link-btn" onclick="showAllRecurring()">${_t('Show all')}</button>`
+        : '';
+}
+
+function hideRecurring(name) {
+    const list = hiddenRecurring();
+    if (!list.includes(name.toUpperCase())) list.push(name.toUpperCase());
+    saveHiddenRecurring(list);
+    if (lastInsights) renderRecurring(lastInsights);
+    showNotification(_t('Hidden from recurring charges - "Adjust" brings it back'), 'success');
+}
+
+function showAllRecurring() {
+    saveHiddenRecurring([]);
+    if (lastInsights) renderRecurring(lastInsights);
+}
+
+// ---- Calculators
+function setCalculator(name) {
+    if (!['cdp', 'debt', 'goal', 'invest', 'fx'].includes(name)) name = 'cdp';
+    try { localStorage.setItem('analyticsCalc', name); } catch (e) { /* private mode */ }
+    document.querySelectorAll('#view-analytics [data-calc]').forEach(b => {
+        b.classList.toggle('active', b.dataset.calc === name);
+        b.setAttribute('aria-selected', String(b.dataset.calc === name));
+    });
+    document.querySelectorAll('#view-analytics [data-calc-panel]').forEach(p => { p.hidden = p.dataset.calcPanel !== name; });
+    ({ cdp: renderCdpCalc, debt: renderDebtCalc, goal: renderGoalCalc, invest: renderInvestCalc, fx: () => renderFx('usd') })[name]();
+}
+
+// Pre-fill from real data once; anything the user typed is kept.
+function prefillCalculators(ins, debt) {
+    const num = parseFloat;
+    const setIfEmpty = (id, value) => {
+        const el = document.getElementById(id);
+        if (!el.dataset.touched && value > 0) el.value = Math.round(value);
+        el.addEventListener('input', () => { el.dataset.touched = '1'; }, { once: true });
+    };
+    if (debt && debt.has_data) {
+        setIfEmpty('debt-balance', num(debt.total_debt_crc));
+        const apr = Math.max(num(debt.apr_crc) || 0, num(debt.apr_usd) || 0);
+        const aprEl = document.getElementById('debt-apr');
+        if (!aprEl.dataset.touched && apr > 0) aprEl.value = apr;
+        setIfEmpty('debt-payment', num(debt.minimum_payment_crc));
+    }
+    const months = ins.months.length > 1 ? ins.months.slice(0, -1) : ins.months;
+    const avgSpent = months.reduce((a, m) => a + num(m.spent), 0) / (months.length || 1);
+    const avgIncome = months.reduce((a, m) => a + num(m.income), 0) / (months.length || 1);
+    setIfEmpty('goal-target', Math.round(avgSpent * 3 / 10000) * 10000);
+    setIfEmpty('goal-monthly', Math.max(Math.round((avgIncome - avgSpent) / 5000) * 5000, 0) || Math.round(avgIncome * 0.1 / 5000) * 5000);
+}
+
+function monthsLabel(n) {
+    const y = Math.floor(n / 12), m = n % 12;
+    const parts = [];
+    if (y) parts.push(_tp(y, '{n} year', '{n} years', { n: y }));
+    if (m || !y) parts.push(_tp(m, '{n} month', '{n} months', { n: m }));
+    return parts.join(' ');
+}
+
+function inMonths(n) {
+    const d = new Date();
+    d.setMonth(d.getMonth() + n);
+    return d.toLocaleDateString(I18N.locale(), { month: 'long', year: 'numeric' });
+}
+
+// Months and interest to pay `balance` at `apr`% with a fixed monthly payment.
+function payoff(balance, apr, payment) {
+    const r = apr / 100 / 12;
+    let bal = balance, interest = 0, months = 0;
+    while (bal > 0.5 && months < 600) {
+        const i = bal * r;
+        if (payment <= i) return null;            // never pays off
+        interest += i;
+        bal = bal + i - payment;
+        months++;
+    }
+    return months >= 600 ? null : { months, interest };
+}
+
+// ---- Term deposit (CDP): simple interest on the principal, as banks quote it.
+// Costa Rican institutions' 12-month rates live in /static/data/cdp_rates.json
+// (update it as they change); a typed rate is remembered per currency as "Custom".
+const CDP_DEFAULT_RATES = { CRC: 6.76, USD: 4.41 };
+let cdpInstitutions = null;
+
+function cdpRates() { return loadJSON('cdpRates', CDP_DEFAULT_RATES); }
+
+async function loadCdpInstitutions() {
+    if (cdpInstitutions) return cdpInstitutions;
+    try {
+        const res = await fetch('/static/data/cdp_rates.json', { cache: 'no-cache' });
+        cdpInstitutions = (await res.json()).institutions || [];
+    } catch (e) {
+        console.error('Failed to load CDP rates:', e);
+        cdpInstitutions = [];
+    }
+    return cdpInstitutions;
+}
+
+function cdpRateOf(inst, cur) { return inst[cur === 'USD' ? 'usd' : 'crc']; }
+
+function fillCdpInstitutions() {
+    const cur = document.getElementById('cdp-currency').value;
+    const sel = document.getElementById('cdp-institution');
+    const saved = localStorage.getItem('cdpInstitution') ?? 'Multimoney';
+    sel.innerHTML = `<option value="">${_t('Custom rate')}</option>` + (cdpInstitutions || []).map(i => {
+        const r = cdpRateOf(i, cur);
+        return `<option value="${escapeHtml(i.name)}" ${r == null ? 'disabled' : ''}>${escapeHtml(i.name)} · ${r == null ? '—' : r.toFixed(2) + '%'}</option>`;
+    }).join('');
+    const inst = (cdpInstitutions || []).find(i => i.name === saved && cdpRateOf(i, cur) != null);
+    sel.value = inst ? inst.name : '';
+    document.getElementById('cdp-rate').value = inst ? cdpRateOf(inst, cur) : cdpRates()[cur];
+}
+
+function onCdpInstitutionChange() {
+    const name = document.getElementById('cdp-institution').value;
+    try { localStorage.setItem('cdpInstitution', name); } catch (e) { /* private mode */ }
+    fillCdpInstitutions();
+    renderCdpCalc();
+}
+
+function onCdpRateInput() {
+    // Typing a rate means it's no longer the institution's published one.
+    document.getElementById('cdp-institution').value = '';
+    try { localStorage.setItem('cdpInstitution', ''); } catch (e) { /* private mode */ }
+    saveCdpRate();
+    renderCdpCalc();
+}
+
+function onCdpCurrencyChange() {
+    const cur = document.getElementById('cdp-currency').value;
+    const amount = document.getElementById('cdp-amount');
+    if (!amount.dataset.touched) amount.value = cur === 'USD' ? 5000 : 2000000;
+    fillCdpInstitutions();
+    renderCdpCalc();
+}
+
+function pickCdpInstitution(name) {
+    document.getElementById('cdp-institution').value = name;
+    onCdpInstitutionChange();
+}
+
+function saveCdpRate() {
+    const cur = document.getElementById('cdp-currency').value;
+    const rate = parseFloat(document.getElementById('cdp-rate').value);
+    if (!(rate >= 0)) return;
+    try { localStorage.setItem('cdpRates', JSON.stringify({ ...cdpRates(), [cur]: rate })); } catch (e) { /* private mode */ }
+}
+
+async function renderCdpCalc() {
+    const amountEl = document.getElementById('cdp-amount');
+    const rateEl = document.getElementById('cdp-rate');
+    const cur = document.getElementById('cdp-currency').value;
+    if (!cdpInstitutions) { await loadCdpInstitutions(); fillCdpInstitutions(); }
+    if (rateEl.value === '') rateEl.value = cdpRates()[cur];
+    if (amountEl.value === '' && !amountEl.dataset.touched) amountEl.value = cur === 'USD' ? 5000 : 2000000;
+    amountEl.oninput = () => { amountEl.dataset.touched = '1'; renderCdpCalc(); };
+
+    const amount = Math.max(parseFloat(amountEl.value) || 0, 0);
+    const gross = Math.max(parseFloat(rateEl.value) || 0, 0) / 100;
+    const months = Math.max(parseInt(document.getElementById('cdp-months').value) || 0, 0);
+    const tax = Math.min(Math.max(parseFloat(document.getElementById('cdp-tax').value) || 0, 0), 100) / 100;
+    const net = gross * (1 - tax);
+    const fmt = (v) => `<span class="money-value">${cur === 'USD' ? formatCurrency(v, 'USD') : crcRound(v)}</span>`;
+    const out = document.getElementById('cdp-result');
+    const table = document.getElementById('cdp-table');
+    const compare = document.getElementById('cdp-compare');
+    if (!amount || !months) { out.innerHTML = ''; table.innerHTML = ''; compare.innerHTML = ''; return; }
+
+    const perMonth = amount * net / 12;
+    const total = perMonth * months;
+    out.innerHTML = `
+        <div><span class="an-kpi-label">${_t('Per month')}</span><div class="an-kpi-value an-pos">+${fmt(perMonth)}</div></div>
+        <div><span class="an-kpi-label">${_t('Per year')}</span><div class="an-kpi-value an-pos">+${fmt(amount * net)}</div></div>
+        <div><span class="an-kpi-label">${_t('After {n} months', { n: months })}</span><div class="an-kpi-value">${fmt(amount + total)}</div>
+            <div class="an-kpi-sub">${_t('{interest} in interest, after tax', { interest: fmt(total) })}</div></div>
+    `;
+
+    // Breakdown + what the money would cost if it went on the card instead.
+    const debt = lastCostOfDebt && lastCostOfDebt.has_data ? lastCostOfDebt : null;
+    const cardApr = debt ? (parseFloat(cur === 'USD' ? debt.apr_usd : debt.apr_crc) || 0) / 100 : 0;
+    table.innerHTML = `
+        <div class="an-cdp-rows">
+            <div class="an-cdp-row"><span>${_t('Gross rate')}</span><span>${(gross * 100).toFixed(2)}%</span></div>
+            <div class="an-cdp-row"><span>${_t('Net rate (after {tax}% tax)', { tax: +(tax * 100).toFixed(1) })}</span><span>${(net * 100).toFixed(2)}%</span></div>
+            <div class="an-cdp-row"><span>${_t('Interest before tax, whole term')}</span><span>${fmt(amount * gross / 12 * months)}</span></div>
+            <div class="an-cdp-row"><span>${_t('Tax withheld')}</span><span>−${fmt(amount * gross * tax / 12 * months)}</span></div>
+        </div>
+        <p class="an-lede an-cdp-note">${_t('Spending {amount} instead of depositing it costs {lost} a year in interest it would have earned.', { amount: fmt(amount), lost: fmt(amount * net) })}${
+            cardApr > net ? ' ' + _t('Paying off card debt at {apr}% "earns" more: {saved} a year in interest avoided on the same amount.', {
+                apr: (cardApr * 100).toFixed(1), saved: fmt(amount * cardApr) }) : ''}</p>
+    `;
+
+    // Same deposit at each Costa Rican institution, best first.
+    const selected = document.getElementById('cdp-institution').value;
+    const rows = (cdpInstitutions || [])
+        .map(i => ({ ...i, rate: cdpRateOf(i, cur) }))
+        .filter(i => i.rate != null)
+        .sort((a, b) => b.rate - a.rate);
+    const best = rows.length ? rows[0].rate : 0;
+    compare.innerHTML = rows.length ? `
+        <h4 class="an-cdp-title">${_t('Compare institutions ({currency}, 12-month rates)', { currency: cur })}</h4>
+        <div class="an-cdp-compare">
+            <div class="an-cdp-crow head">
+                <span>${_t('Institution')}</span><span>${_t('Gross')}</span><span>${_t('Per month')}</span><span>${_t('Per year')}</span><span>${_t('As of')}</span>
+            </div>
+            ${rows.map(i => {
+                const yr = amount * i.rate / 100 * (1 - tax);
+                return `<button type="button" class="an-cdp-crow${i.name === selected ? ' selected' : ''}" onclick="pickCdpInstitution(this.dataset.name)" data-name="${escapeHtml(i.name)}" title="${escapeHtml(i.note || '')}">
+                    <span>${escapeHtml(i.name)}${i.rate === best ? ` <span class="an-cdp-best">${_t('best')}</span>` : ''}</span>
+                    <span>${i.rate.toFixed(2)}%</span>
+                    <span>${fmt(yr / 12)}</span>
+                    <span>${fmt(yr)}</span>
+                    <span class="an-muted"><a href="${escapeHtml(i.source)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${escapeHtml(i.as_of)}</a></span>
+                </button>`;
+            }).join('')}
+        </div>
+        <p class="an-footnote">${_t('Published rates collected from each institution or comparison sites - they change often and some may be out of date. Confirm with the institution before depositing. Click a row to use its rate. The list lives in frontend/static/data/cdp_rates.json.')}</p>
+    ` : '';
+}
+
+function renderDebtCalc() {
+    const v = (id) => Math.max(parseFloat(document.getElementById(id).value) || 0, 0);
+    const balance = v('debt-balance'), apr = v('debt-apr'), payment = v('debt-payment'), extra = v('debt-extra');
+    const out = document.getElementById('debt-result');
+    if (!balance || !payment) { out.innerHTML = `<p class="an-lede">${_t('Enter a balance and a monthly payment.')}</p>`; return; }
+    const base = payoff(balance, apr, payment);
+    if (!base) {
+        out.innerHTML = `<div class="an-callout an-callout-warn">${_t('At {payment} a month the interest ({interest}) eats the whole payment - this debt never goes down. Pay more than the interest.', {
+            payment: money(payment), interest: money(balance * apr / 100 / 12) })}</div>`;
+        return;
+    }
+    const faster = extra > 0 ? payoff(balance, apr, payment + extra) : null;
+    out.innerHTML = `
+        <div><span class="an-kpi-label">${_t('Paid off in')}</span><div class="an-kpi-value">${monthsLabel(base.months)}</div><div class="an-kpi-sub">${inMonths(base.months)}</div></div>
+        <div><span class="an-kpi-label">${_t('Interest paid')}</span><div class="an-kpi-value">${money(base.interest)}</div></div>
+        ${faster ? `<div><span class="an-kpi-label">${_t('With {extra} more a month', { extra: crcRound(extra) })}</span>
+            <div class="an-kpi-value an-pos">${monthsLabel(faster.months)}</div>
+            <div class="an-kpi-sub">${_t('saves {amount} in interest', { amount: money(base.interest - faster.interest) })}</div></div>` : ''}
+    `;
+}
+
+function renderGoalCalc() {
+    const v = (id) => Math.max(parseFloat(document.getElementById(id).value) || 0, 0);
+    const target = v('goal-target'), saved = v('goal-saved'), monthly = v('goal-monthly'), r = v('goal-rate') / 100 / 12;
+    const out = document.getElementById('goal-result');
+    if (!target) { out.innerHTML = ''; return; }
+    if (saved >= target) { out.innerHTML = `<div class="an-callout">${_t('Goal already reached.')}</div>`; return; }
+    if (!monthly) { out.innerHTML = `<p class="an-lede">${_t('Enter how much you can save per month.')}</p>`; return; }
+    let bal = saved, months = 0;
+    while (bal < target && months < 600) { bal = bal * (1 + r) + monthly; months++; }
+    out.innerHTML = months >= 600 ? `<p class="an-lede">${_t('More than 50 years at this pace.')}</p>` : `
+        <div><span class="an-kpi-label">${_t('Reached in')}</span><div class="an-kpi-value">${monthsLabel(months)}</div><div class="an-kpi-sub">${inMonths(months)}</div></div>
+        <div><span class="an-kpi-label">${_t('Saving per month')}</span><div class="an-kpi-value">${money(monthly)}</div></div>
+        <div><span class="an-kpi-label">${_t('To get there in 12 months')}</span><div class="an-kpi-value">${money(Math.max(target - saved, 0) / 12)}</div><div class="an-kpi-sub">${_t('per month')}</div></div>
+    `;
+}
+
+function renderFx(from) {
+    const rate = lastInsights ? parseFloat(lastInsights.usd_to_crc_rate) : 0;
+    const usd = document.getElementById('fx-usd'), crc = document.getElementById('fx-crc');
+    if (!rate) return;
+    if (from === 'usd' && usd.value !== '') crc.value = Math.round(parseFloat(usd.value) * rate);
+    if (from === 'crc' && crc.value !== '') usd.value = (parseFloat(crc.value) / rate).toFixed(2);
+    document.getElementById('fx-result').innerHTML =
+        `<p class="an-lede">${_t('Rate used: US$1 = ₡{rate}. Change it in "Adjust".', { rate: rate.toLocaleString(I18N.locale()) })}</p>`;
+}
+
+// The usual order: spend less than you earn -> kill expensive debt -> emergency fund -> invest.
+function renderSavingSteps(ins, debt) {
+    const num = parseFloat;
+    const months = ins.months.length > 1 ? ins.months.slice(0, -1) : ins.months;
+    const avgSpent = months.reduce((a, m) => a + num(m.spent), 0) / (months.length || 1);
+    const avgIncome = months.reduce((a, m) => a + num(m.income), 0) / (months.length || 1);
+    const gap = avgIncome - avgSpent;
+    const totalDebt = debt && debt.has_data ? num(debt.total_debt_crc) : 0;
+    const apr = debt ? Math.max(num(debt.apr_crc) || 0, num(debt.apr_usd) || 0) : 0;
+
+    const steps = [
+        {
+            done: avgIncome > 0 && gap > 0,
+            title: _t('Spend less than what comes in'),
+            body: avgIncome <= 0 ? _t('Log income in Budgets to measure it.')
+                : gap > 0 ? _t('Done on average: {gap} a month left over. Moving it out on payday (before spending) is what makes it stick.', { gap: money(gap) })
+                : _t('Right now {gap} a month more goes out than comes in. Small purchases and recurring charges above are the easiest places to start.', { gap: money(-gap) }),
+        },
+        {
+            done: debt && debt.has_data && totalDebt < 1,
+            title: _t('Pay off expensive card debt'),
+            body: !debt || !debt.has_data ? _t('Import a card statement from the Dashboard to see the real cost of the debt.')
+                : totalDebt < 1 ? _t('No card debt. Keep paying the full balance every month.')
+                : _t('{debt} owed, costing about {cost} a month in interest and insurance. At {apr}% a year, every colón paid off "earns" more than almost any investment - with zero risk.', {
+                    debt: money(totalDebt), cost: money(debt.monthly_cost_crc), apr: apr.toFixed(1) }),
+        },
+        {
+            done: false,
+            title: _t('Build an emergency fund'),
+            body: _t('3 to 6 months of spending: <strong>{low} – {high}</strong>, in a separate savings account or short CDP, so an emergency doesn\'t go on the card.', {
+                low: money(avgSpent * 3), high: money(avgSpent * 6) }),
+        },
+        {
+            done: false,
+            title: _t('Invest the rest, every month'),
+            body: _t('Automatic monthly contributions to diversified, low-cost funds or CDPs. Time does most of the work - see the calculator below.'),
+        },
+    ];
+    document.getElementById('an-steps').innerHTML = steps.map((s, i) => `
+        <li class="an-step${s.done ? ' done' : ''}">
+            <span class="an-step-num">${s.done ? '✓' : i + 1}</span>
+            <div><strong>${s.title}</strong><p>${s.body}</p></div>
+        </li>`).join('');
+}
+
+function renderInvestCalc() {
+    const monthly = Math.max(parseFloat(document.getElementById('calc-monthly').value) || 0, 0);
+    const rate = Math.max(parseFloat(document.getElementById('calc-rate').value) || 0, 0) / 100;
+    const years = parseInt(document.getElementById('calc-years').value) || 10;
+    document.getElementById('calc-years-label').textContent = _tp(years, '{n} year', '{n} years', { n: years });
+
+    // Monthly compounding, contribution at the end of each month.
+    const r = rate / 12;
+    const contributed = [], balance = [];
+    let bal = 0;
+    for (let m = 1; m <= years * 12; m++) {
+        bal = bal * (1 + r) + monthly;
+        if (m % 12 === 0) { balance.push(Math.round(bal)); contributed.push(Math.round(monthly * m)); }
+    }
+    const put = monthly * years * 12;
+    document.getElementById('calc-result').innerHTML = `
+        <div><span class="an-kpi-label">${_t('You put in')}</span><div class="an-kpi-value">${money(put)}</div></div>
+        <div><span class="an-kpi-label">${_t('Growth')}</span><div class="an-kpi-value an-pos">+${money(bal - put)}</div></div>
+        <div><span class="an-kpi-label">${_t('Total after {n} years', { n: years })}</span><div class="an-kpi-value">${money(bal)}</div></div>
+    `;
+
+    const c = vizColors();
+    renderChart('#chart-invest', {
+        chart: { type: 'bar', stacked: true, height: 240, toolbar: { show: false }, fontFamily: 'inherit' },
+        series: [
+            { name: _t('Contributions'), data: contributed },
+            { name: _t('Growth'), data: balance.map((b, i) => b - contributed[i]) },
+        ],
+        colors: [c.spend, c.income],
+        plotOptions: { bar: { columnWidth: '60%', borderRadius: 3, borderRadiusApplication: 'end', borderRadiusWhenStacked: 'last' } },
+        stroke: { show: true, width: 2, colors: [document.documentElement.getAttribute('data-theme') === 'dark' ? '#1F2937' : '#FFFFFF'] },
+        dataLabels: { enabled: false },
+        xaxis: { categories: balance.map((_, i) => _t('Yr {n}', { n: i + 1 })), axisBorder: { show: false }, axisTicks: { show: false } },
+        yaxis: { labels: { formatter: crcShort } },
+        grid: { borderColor: c.grid, strokeDashArray: 3 },
+        legend: { position: 'top', horizontalAlign: 'left', markers: { shape: 'circle' } },
+        tooltip: { shared: true, intersect: false, y: { formatter: (v) => crcRound(v) } },
+    });
+}
+
+// ---- By currency: CRC and USD never summed - each gets its own chart/scale.
+let analyticsCurrency = localStorage.getItem('analyticsCurrency') || 'CRC';
+let currencyData = null;
+
+async function loadCurrencyCharts({ start_date, end_date } = {}) {
+    try {
+        const [monthly, dailyCrc, dailyUsd, catCrc, catUsd, merCrc, merUsd, cards] = await Promise.all([
+            API.Analytics.getMonthlyTrends(6),
+            API.Analytics.getDailySpending({ currency: 'CRC', start_date, end_date }),
+            API.Analytics.getDailySpending({ currency: 'USD', start_date, end_date }),
+            API.Analytics.getSpendingByCategory({ currency: 'CRC', start_date, end_date }),
+            API.Analytics.getSpendingByCategory({ currency: 'USD', start_date, end_date }),
+            API.Analytics.getTopMerchants({ currency: 'CRC', start_date, end_date, limit: 8 }),
+            API.Analytics.getTopMerchants({ currency: 'USD', start_date, end_date, limit: 8 }),
+            API.Analytics.getSpendingByCard({ start_date, end_date }),
+        ]);
+        currencyData = {
+            monthly, cards,
+            daily: { CRC: dailyCrc, USD: dailyUsd },
+            category: { CRC: catCrc, USD: catUsd },
+            merchants: { CRC: merCrc, USD: merUsd },
+        };
+        renderMonthlyByCurrency();
+        renderCurrencyCharts();
+    } catch (error) {
+        console.error('Failed to load currency charts:', error);
+    }
+}
+
+function setAnalyticsCurrency(cur) {
+    analyticsCurrency = cur;
+    try { localStorage.setItem('analyticsCurrency', cur); } catch (e) { /* private mode */ }
+    renderCurrencyCharts();
+}
+
+function fmtCur(v, cur) {
+    const n = Math.abs(v);
+    if (cur === 'USD') return `$${n.toLocaleString(I18N.locale(), { maximumFractionDigits: n >= 100 ? 0 : 2 })}`;
+    return crcShort(v);
+}
+
+function emptyChart(id, cur) {
+    document.querySelector(id).innerHTML =
+        `<p class="empty-state-text">${_t('No {currency} spending in this range', { currency: cur })}</p>`;
+}
+
+function baseBar(c) {
+    return {
+        chart: { type: 'bar', height: 260, toolbar: { show: false }, fontFamily: 'inherit' },
+        dataLabels: { enabled: false },
+        grid: { borderColor: c.grid, strokeDashArray: 3 },
+        plotOptions: { bar: { columnWidth: '55%', borderRadius: 4, borderRadiusApplication: 'end' } },
+    };
+}
+
+// One continuous chart, CRC and USD as smooth lines. Each currency keeps its own
+// scale (colored to match its line) - on a shared one the USD line would be flat.
+function renderMonthlyByCurrency() {
+    const c = vizColors();
+    const months = currencyData.monthly;
+    const label = (m) => /^\d{4}-\d{2}$/.test(m) ? monthName(m) : m;
+    renderChart('#chart-month-currency', {
+        chart: { type: 'area', height: 300, toolbar: { show: false }, zoom: { enabled: false }, fontFamily: 'inherit' },
+        series: [
+            { name: 'CRC', data: months.map(m => Math.round(parseFloat(m.total_crc))) },
+            { name: 'USD', data: months.map(m => Math.round(parseFloat(m.total_usd) * 100) / 100) },
+        ],
+        colors: [c.spend, c.usd],
+        stroke: { curve: 'smooth', width: 2.5 },
+        fill: { type: 'gradient', gradient: { opacityFrom: 0.22, opacityTo: 0 } },
+        markers: { size: 4, strokeWidth: 2, strokeColors: getComputedStyle(document.documentElement).getPropertyValue('--bg-primary').trim(), hover: { size: 6 } },
+        dataLabels: { enabled: false },
+        xaxis: { categories: months.map(m => label(m.month)), axisBorder: { show: false }, axisTicks: { show: false } },
+        yaxis: [
+            { seriesName: 'CRC', title: { text: 'CRC', style: { color: c.spend } }, labels: { formatter: (v) => fmtCur(v, 'CRC'), style: { colors: c.spend } } },
+            { seriesName: 'USD', opposite: true, title: { text: 'USD', style: { color: c.usd } }, labels: { formatter: (v) => fmtCur(v, 'USD'), style: { colors: c.usd } } },
+        ],
+        grid: { borderColor: c.grid, strokeDashArray: 3 },
+        legend: { position: 'top', horizontalAlign: 'left', markers: { shape: 'circle' } },
+        tooltip: { shared: true, intersect: false, y: { formatter: (v, { seriesIndex }) => seriesIndex === 1 ? formatCurrency(v, 'USD') : crcRound(v) } },
+    });
+}
+
+function renderCurrencyCharts() {
+    if (!currencyData) return;
+    const cur = analyticsCurrency;
+    const c = vizColors();
+    const color = cur === 'CRC' ? c.spend : c.usd;
+    const tip = (v) => cur === 'USD' ? formatCurrency(v, 'USD') : crcRound(v);
+    document.querySelectorAll('#view-analytics [data-cur]').forEach(b => b.classList.toggle('active', b.dataset.cur === cur));
+
+    // Category donut, in the categories' own colors.
+    const cats = currencyData.category[cur];
+    if (!cats.length) emptyChart('#chart-cur-category', cur);
+    else {
+        const cardBg = getComputedStyle(document.documentElement).getPropertyValue('--bg-primary').trim();
+        renderChart('#chart-cur-category', {
+            chart: { type: 'donut', height: 300, fontFamily: 'inherit' },
+            series: cats.map(d => parseFloat(d.total_amount)),
+            labels: cats.map(d => _tc(d.category_name)),
+            colors: cats.map(d => d.category_color || '#6B7280'),
+            stroke: { colors: [cardBg], width: 2 },
+            dataLabels: { enabled: false },
+            legend: { position: 'right', fontSize: '12px' },
+            plotOptions: { pie: { donut: { size: '62%', labels: { show: true, total: { show: true, label: _t('Total'), formatter: (w) => tip(w.globals.seriesTotals.reduce((a, b) => a + b, 0)) } } } } },
+            tooltip: { y: { formatter: tip } },
+            responsive: [{ breakpoint: 640, options: { legend: { position: 'bottom' } } }],
+        });
+    }
+
+    const mer = currencyData.merchants[cur];
+    if (!mer.length) emptyChart('#chart-cur-merchants', cur);
+    else renderChart('#chart-cur-merchants', {
+        ...baseBar(c),
+        chart: { type: 'bar', height: 300, toolbar: { show: false }, fontFamily: 'inherit' },
+        series: [{ name: _t('Spent ({currency})', { currency: cur }), data: mer.map(d => parseFloat(d.total_amount)) }],
+        colors: [color],
+        plotOptions: { bar: { horizontal: true, barHeight: '60%', borderRadius: 4, borderRadiusApplication: 'end' } },
+        xaxis: { categories: mer.map(d => d.commerce_name), labels: { formatter: (v) => fmtCur(v, cur) } },
+        yaxis: { labels: { maxWidth: 180 } },
+        tooltip: { y: { formatter: tip } },
+    });
+
+    const daily = currencyData.daily[cur];
+    if (!daily.some(d => parseFloat(d.total) > 0)) emptyChart('#chart-cur-daily', cur);
+    else renderChart('#chart-cur-daily', {
+        chart: { type: 'area', height: 260, toolbar: { show: false }, zoom: { enabled: false }, fontFamily: 'inherit' },
+        series: [{ name: cur, data: daily.map(d => parseFloat(d.total)) }],
+        colors: [color],
+        stroke: { curve: 'smooth', width: 2 },
+        fill: { type: 'gradient', gradient: { opacityFrom: 0.25, opacityTo: 0 } },
+        dataLabels: { enabled: false },
+        xaxis: { type: 'datetime', categories: daily.map(d => d.date), labels: { datetimeUTC: false } },
+        yaxis: { labels: { formatter: (v) => fmtCur(v, cur) } },
+        grid: { borderColor: c.grid, strokeDashArray: 3 },
+        tooltip: { x: { format: 'dd MMM' }, y: { formatter: tip } },
+    });
+
+    const key = cur === 'CRC' ? 'spent_crc' : 'spent_usd';
+    const cards = currencyData.cards.filter(d => parseFloat(d[key]) > 0);
+    if (!cards.length) emptyChart('#chart-cur-cards', cur);
+    else renderChart('#chart-cur-cards', {
+        ...baseBar(c),
+        series: [{ name: _t('Spent ({currency})', { currency: cur }), data: cards.map(d => parseFloat(d[key])) }],
+        colors: [color],
+        xaxis: { categories: cards.map(d => d.card_name), axisBorder: { show: false }, axisTicks: { show: false } },
+        yaxis: { labels: { formatter: (v) => fmtCur(v, cur) } },
+        tooltip: { y: { formatter: tip } },
+    });
+}
+
 function applyAnalyticsFilters() {
+    currentAnalyticsPreset = null;
     loadAnalytics({
         start_date: document.getElementById('analytics-start-date').value,
         end_date: document.getElementById('analytics-end-date').value,
@@ -1959,11 +3948,12 @@ function applyAnalyticsFilters() {
 }
 
 function clearAnalyticsFilters() {
-    setAnalyticsPreset('month');   // back to the default range
+    setAnalyticsPreset('30d');   // back to the default range
 }
 
 async function setAnalyticsPreset(preset) {
     analyticsRangeInitialized = true;
+    currentAnalyticsPreset = preset;
     const fmt = formatDateForInput;
     const today = new Date();
     let start;
@@ -1975,9 +3965,9 @@ async function setAnalyticsPreset(preset) {
         const d = new Date(today);
         d.setDate(d.getDate() - 29);
         start = fmt(d);
-    } else if (preset === '3m') {
+    } else if (preset === '3m' || preset === '6m') {
         const d = new Date(today);
-        d.setMonth(d.getMonth() - 3);
+        d.setMonth(d.getMonth() - (preset === '3m' ? 3 : 6));
         start = fmt(d);
     } else if (preset === 'all') {
         if (!cachedOldestTransactionDate) {
@@ -1997,204 +3987,154 @@ async function setAnalyticsPreset(preset) {
     await loadAnalytics({ start_date: start, end_date: end });
 }
 
-function renderCategoryPieChart(data, containerId, currency) {
-    if (data.length === 0) {
-        document.querySelector(containerId).innerHTML = `<p class="empty-state-text">${_t('No {currency} spending in this range', { currency })}</p>`;
-        return;
-    }
-
-    // ApexCharts draws a white border between donut slices by default,
-    // which shows up as bright lines against dark-mode cards - match the
-    // slice border to the card background instead so it blends in.
-    const cardBg = getComputedStyle(document.documentElement).getPropertyValue('--bg-primary').trim();
-
-    renderChart(containerId, {
-        series: data.map(d => parseFloat(d.total_amount)),
-        chart: {
-            type: 'donut',
-            height: 320
-        },
-        labels: data.map(d => _tc(d.category_name)),
-        colors: data.map(d => d.category_color || '#6B7280'),
-        stroke: {
-            colors: [cardBg]
-        },
-        legend: {
-            position: 'bottom'
-        },
-        responsive: [{
-            breakpoint: 480,
-            options: {
-                chart: {
-                    height: 280
-                },
-                legend: {
-                    position: 'bottom'
-                }
-            }
-        }]
-    });
-}
-
-function renderDailySpendingChart(dailyCrc, dailyUsd) {
-    renderChart("#chart-daily-spending", {
-        series: [
-            { name: 'CRC', data: dailyCrc.map(d => parseFloat(d.total)) },
-            { name: 'USD', data: dailyUsd.map(d => parseFloat(d.total)) },
-        ],
-        chart: {
-            type: 'area',
-            height: 350
-        },
-        xaxis: {
-            categories: dailyCrc.map(d => d.date),
-            labels: { rotate: -45 }
-        },
-        yaxis: [
-            { title: { text: 'CRC' }, labels: { formatter: (v) => v.toLocaleString(I18N.locale()) } },
-            { opposite: true, title: { text: 'USD' }, labels: { formatter: (v) => v.toLocaleString(I18N.locale()) } },
-        ],
-        stroke: {
-            curve: 'smooth'
-        },
-        colors: ['#4F46E5', '#10B981']
-    });
-}
-
-function renderMonthlyTrendsChart(data) {
-    renderChart("#chart-monthly-trends", {
-        series: [{
-            name: 'CRC',
-            data: data.map(d => parseFloat(d.total_crc))
-        }, {
-            name: 'USD',
-            data: data.map(d => parseFloat(d.total_usd))
-        }],
-        chart: {
-            type: 'line',
-            height: 350
-        },
-        xaxis: {
-            categories: data.map(d => d.month)
-        },
-        yaxis: [
-            { title: { text: 'CRC' } },
-            { opposite: true, title: { text: 'USD' } },
-        ],
-        stroke: {
-            curve: 'smooth'
-        },
-        colors: ['#4F46E5', '#10B981']
-    });
-}
-
-function renderTopMerchantsChart(data, containerId, currency) {
-    if (data.length === 0) {
-        document.querySelector(containerId).innerHTML = `<p class="empty-state-text">${_t('No {currency} spending in this range', { currency })}</p>`;
-        return;
-    }
-
-    renderChart(containerId, {
-        series: [{
-            name: _t('Spent ({currency})', { currency }),
-            data: data.map(d => parseFloat(d.total_amount))
-        }],
-        chart: {
-            type: 'bar',
-            height: 320
-        },
-        plotOptions: {
-            bar: {
-                horizontal: true
-            }
-        },
-        xaxis: {
-            categories: data.map(d => d.commerce_name)
-        },
-        colors: ['#4F46E5']
-    });
-}
-
-function renderSpendingByCardChart(data) {
-    renderChart("#chart-spending-by-card", {
-        series: [
-            { name: _t('Spent (CRC)'), data: data.map(d => parseFloat(d.spent_crc)) },
-            { name: _t('Spent (USD)'), data: data.map(d => parseFloat(d.spent_usd)) }
-        ],
-        chart: {
-            type: 'bar',
-            height: 350
-        },
-        plotOptions: {
-            bar: {
-                horizontal: false
-            }
-        },
-        dataLabels: {
-            enabled: false
-        },
-        xaxis: {
-            categories: data.map(d => d.card_name),
-            labels: {
-                rotate: -45,
-                trim: false
-            }
-        },
-        // CRC amounts dwarf USD ones, so each currency gets its own axis (CRC left,
-        // USD right) - on a shared axis the USD bars are invisible.
-        yaxis: [
-            {
-                seriesName: _t('Spent (CRC)'),
-                title: { text: 'CRC', style: { color: '#4F46E5' } },
-                labels: { formatter: (val) => val.toLocaleString(I18N.locale()) }
-            },
-            {
-                seriesName: _t('Spent (USD)'),
-                opposite: true,
-                title: { text: 'USD', style: { color: '#10B981' } },
-                labels: { formatter: (val) => val.toLocaleString(I18N.locale()) }
-            }
-        ],
-        colors: ['#4F46E5', '#10B981']
-    });
-}
-
 // ============================================================================
 // Categories View
 // ============================================================================
 
 async function loadCategories() {
     try {
-        const categories = await API.Categories.getAll();
+        const [categories, rules, summary] = await Promise.all([
+            API.Categories.getAll(),
+            API.CategorizationRules.getAll(),
+            API.Analytics.getDashboardSummary().catch(() => null),
+        ]);
         allCategories = categories;
-        renderCategories(categories);
+        renderCategories(categories, rules);
+        renderCategoriesStatus(summary);
     } catch (error) {
         console.error('Failed to load categories:', error);
         showNotification(_t('Failed to load categories'), 'error');
     }
 }
 
-function renderCategories(categories) {
+function renderCategoriesStatus(summary) {
+    const el = document.getElementById('categories-status');
+    const n = summary ? summary.uncategorized_count : 0;
+    el.hidden = !n;
+    if (n) {
+        el.innerHTML = `<span>${escapeHtml(_tp(n, '{n} purchase has no category.', '{n} purchases have no category.', { n }))}
+            ${escapeHtml(_t('Add a rule for its merchant, then re-apply the rules.'))}</span>
+            <a href="/transactions" data-go="transactions">${escapeHtml(_t('See them'))} →</a>`;
+    }
+}
+
+const RULE_MATCH_LABELS = {
+    starts_with: 'Starts with',
+    contains: 'Contains',
+    ends_with: 'Ends with',
+    exact: 'Exactly',
+    regex: 'Matches regex',
+};
+
+let selectedCategoryId = null;
+let categoryRulesCache = [];
+
+function renderCategories(categories, rules) {
     const container = document.getElementById('categories-list');
+    categoryRulesCache = rules;
 
     if (categories.length === 0) {
         container.innerHTML = `<p class="empty-state-text">${_t('No categories yet')}</p>`;
         return;
     }
 
-    container.innerHTML = categories.map(cat => `
-        <div class="category-item">
-            <div class="category-info">
-                <div class="category-color-dot" style="background-color: ${safeColor(cat.color)}"></div>
-                <div class="category-icon">${escapeHtml(cat.icon)}</div>
-                <div class="category-name">${escapeHtml(_tc(cat.name))}</div>
+    const count = {};
+    rules.forEach(r => { count[r.category_id] = (count[r.category_id] || 0) + 1; });
+    // Alphabetical, with the "Uncategorized" fallback last.
+    const sorted = [...categories].sort((a, b) =>
+        (a.name === 'Uncategorized') - (b.name === 'Uncategorized') || _tc(a.name).localeCompare(_tc(b.name)));
+    if (!sorted.some(c => c.id === selectedCategoryId)) selectedCategoryId = sorted[0].id;
+
+    container.innerHTML = `
+        <nav class="cat-list" aria-label="${_t('Categories')}">
+            ${sorted.map(c => `
+                <button type="button" class="cat-list-item${c.id === selectedCategoryId ? ' active' : ''}" onclick="selectCategory(${c.id})">
+                    <span class="cat-emoji">${escapeHtml(c.icon || '📁')}</span>
+                    <span class="cat-list-name">${escapeHtml(_tc(c.name))}</span>
+                    <span class="cat-list-count">${count[c.id] || ''}</span>
+                </button>`).join('')}
+        </nav>
+        <div class="cat-detail" id="cat-detail"></div>
+    `;
+    renderCategoryDetail();
+}
+
+function selectCategory(id) {
+    selectedCategoryId = id;
+    document.querySelectorAll('.cat-list-item').forEach(b =>
+        b.classList.toggle('active', b.getAttribute('onclick') === `selectCategory(${id})`));
+    renderCategoryDetail();
+}
+
+function renderCategoryDetail() {
+    const cat = allCategories.find(c => c.id === selectedCategoryId);
+    const el = document.getElementById('cat-detail');
+    if (!cat || !el) return;
+    const rules = categoryRulesCache.filter(r => r.category_id === cat.id);
+    const isFallback = cat.name === 'Uncategorized';
+
+    el.innerHTML = `
+        <header class="cat-detail-head">
+            <h3><span class="cat-emoji">${escapeHtml(cat.icon || '📁')}</span> ${escapeHtml(_tc(cat.name))}</h3>
+            <div class="cat-detail-actions">
+                <button type="button" class="link-btn" onclick="editCategory(${cat.id})">${_t('Edit')}</button>
+                <button type="button" class="link-btn danger" onclick="deleteCategory(${cat.id})">${_t('Delete')}</button>
             </div>
-            <div class="category-actions">
-                <button class="icon-btn" onclick="editCategory(${cat.id})" title="${_t('Edit')}">✏️</button>
-                <button class="icon-btn" onclick="deleteCategory(${cat.id})" title="${_t('Delete')}">🗑️</button>
-            </div>
-        </div>
-    `).join('');
+        </header>
+        ${isFallback ? `<p class="cat-hint">${_t('Purchases that match no rule land here.')}</p>` : `
+        <form class="rule-form" onsubmit="addCategorizationRule(event, ${cat.id})">
+            <select name="match_type" class="input" aria-label="${_t('Match type')}">
+                <option value="contains">${_t('Contains')}</option>
+                <option value="starts_with">${_t('Starts with')}</option>
+                <option value="exact">${_t('Exactly')}</option>
+            </select>
+            <input name="value" type="text" class="input" placeholder="${_t('Merchant name, e.g. UBER')}" aria-label="${_t('Merchant text')}" autocomplete="off">
+            <button type="submit" class="btn btn-primary">${_t('Add')}</button>
+        </form>
+        <p class="cat-hint">${_t('Press Enter to add. New purchases from this merchant will get this category.')}</p>
+        <ul class="rule-list">
+            ${rules.length ? rules.map(r => `
+                <li>
+                    <span class="rule-type">${escapeHtml(_t(RULE_MATCH_LABELS[r.match_type] || r.match_type))}</span>
+                    <span class="rule-value">${escapeHtml(r.value)}</span>
+                    <button type="button" class="rule-remove" onclick="deleteCategorizationRule(${r.id})" aria-label="${_t('Delete rule')}" title="${_t('Delete rule')}">${_t('Remove')}</button>
+                </li>`).join('') : `<li class="rule-empty">${_t('No rules yet.')}</li>`}
+        </ul>`}
+    `;
+}
+
+async function addCategorizationRule(event, categoryId) {
+    event.preventDefault();
+    const form = event.target;
+    const input = form.elements.namedItem('value');
+    const value = input.value.trim();
+    if (!value) {
+        input.focus();
+        return;
+    }
+    try {
+        await API.CategorizationRules.create({ match_type: form.elements.namedItem('match_type').value, value, category_id: categoryId });
+        showNotification(_t('Rule added - "Re-apply Rules" sorts existing purchases with it'), 'success');
+        await loadCategories();
+        // Keep typing: focus the input again.
+        const again = document.querySelector('#cat-detail input[name=value]');
+        if (again) again.focus();
+    } catch (error) {
+        console.error('Failed to add rule:', error);
+        showNotification(_t('Failed to add rule'), 'error');
+    }
+}
+
+async function deleteCategorizationRule(ruleId) {
+    if (!confirm(_t('Delete this rule?'))) return;
+    try {
+        await API.CategorizationRules.delete(ruleId);
+        showNotification(_t('Rule deleted'), 'success');
+        await loadCategories();
+    } catch (error) {
+        console.error('Failed to delete rule:', error);
+        showNotification(_t('Failed to delete rule'), 'error');
+    }
 }
 
 // ============================================================================
@@ -2203,15 +4143,17 @@ function renderCategories(categories) {
 
 async function loadSettings() {
     try {
-        const [emailSources, syncStatus, credStatus] = await Promise.all([
+        const [emailSources, syncStatus, credStatus, gmail] = await Promise.all([
             API.EmailSources.getAll(),
             API.Sync.getStatus().catch(() => ({ last_sync: null })),
             API.Credentials.getStatus().catch(() => null),
+            API.Sync.getGmailStatus().catch(() => ({ status: 'unknown' })),
         ]);
 
         renderEmailSources(emailSources);
         renderSyncStatus(syncStatus);
         renderCredentialsStatus(credStatus);
+        renderGmailPill(gmail.status);
     } catch (error) {
         console.error('Failed to load settings:', error);
         showNotification(_t('Failed to load settings'), 'error');
@@ -2227,11 +4169,27 @@ function renderEmailSources(sources) {
     }
 
     container.innerHTML = sources.map(source => `
-        <div class="email-source-item">
-            <div class="email-source-name">${escapeHtml(source.name)}</div>
-            <div class="email-source-email">${escapeHtml(source.sender_email)}</div>
+        <div class="email-source-item${source.is_active ? '' : ' is-off'}">
+            <div>
+                <div class="email-source-name">${escapeHtml(source.name)}</div>
+                <div class="email-source-email">${escapeHtml(source.email_address)}</div>
+            </div>
+            <span class="status-pill ${source.is_active ? 'pill-ok' : 'pill-muted'}">${source.is_active ? _t('Active') : _t('Off')}</span>
         </div>
     `).join('');
+}
+
+function renderGmailPill(status) {
+    const pill = document.getElementById('gmail-pill');
+    if (!pill) return;
+    const states = {
+        ok: ['pill-ok', _t('Connected')],
+        needs_login: ['pill-warn', _t('Needs login')],
+        no_credentials: ['pill-warn', _t('Not set up')],
+    };
+    const [cls, label] = states[status] || ['pill-muted', _t('Unknown')];
+    pill.className = `status-pill ${cls}`;
+    pill.textContent = label;
 }
 
 function renderSyncStatus(status) {
@@ -2301,8 +4259,7 @@ async function triggerSyncRange() {
     }
 }
 
-async function triggerRecategorize() {
-    const btn = document.getElementById('btn-recategorize');
+async function triggerRecategorize(btn = document.getElementById('btn-recategorize')) {
     const originalLabel = btn.textContent;
     btn.disabled = true;
     setLabel(btn, _t('Working...'));
@@ -2328,6 +4285,9 @@ function renderCredentialsStatus(status) {
         el.textContent = _t('Could not check the credentials file.');
     } else if (!status.has_credentials) {
         el.textContent = _t('✗ No Google file yet - upload it below to connect Gmail.');
+        // Nothing works without it: show the upload instead of hiding it in a fold.
+        const details = document.getElementById('credentials-details');
+        if (details) details.open = true;
     } else if (!status.has_token) {
         el.textContent = _t('✓ Google file in place. Click "Sync Now" to log in to Gmail.');
     } else {
@@ -2339,12 +4299,19 @@ function renderCredentialsStatus(status) {
 // Bank statements (estado de cuenta PDFs)
 // ============================================================================
 
-async function handleStatementFiles(files) {
-    const input = document.getElementById('statement-file');
+async function handleStatementFiles(files, input) {
+    let imported = 0;
     try {
         for (const file of Array.from(files || [])) {
             try {
-                const rows = await API.Statements.upload(file);
+                const result = await API.Statements.upload(file);
+                const rows = result.statements || [];
+                const accounts = result.debit_accounts || [];
+                imported += rows.length + (result.transactions_added || 0);
+                if (accounts.length) {
+                    reportDebitImport(file.name, accounts, result.transactions_added || 0);
+                    continue;
+                }
                 const flagged = rows.filter(r => r.status !== 'ok').length;
                 showNotification(
                     flagged
@@ -2352,7 +4319,7 @@ async function handleStatementFiles(files) {
                         : _t('Read {n} statement(s) from {file}', { n: rows.length, file: file.name }),
                     flagged ? 'info' : 'success'
                 );
-                // Statements are no longer listed in Settings, so say what's wrong right here.
+                // Statements aren't listed where they're uploaded, so say what's wrong right here.
                 rows.filter(r => r.status !== 'ok').forEach(r => {
                     (r.warnings || []).slice(0, 3).forEach(w => showNotification(`${r.card_name || r.account_last4}: ${_t(w)}`, 'error'));
                 });
@@ -2364,6 +4331,24 @@ async function handleStatementFiles(files) {
     } finally {
         if (input) input.value = '';
     }
+    // New purchases and balances: refresh whatever is on screen.
+    if (imported) await showView(currentView);
+}
+
+// A debit account statement: say what came in, what was already there and what was left out.
+function reportDebitImport(fileName, accounts, added) {
+    const sum = (key) => accounts.reduce((total, a) => total + (a[key] || 0), 0);
+    const already = sum('already_had');
+    const skipped = sum('skipped_payments');
+    showNotification(
+        _t('{file}: {added} new transaction(s) from the debit account. {already} already in the app, {skipped} card payments or own transfers left out.',
+            { file: fileName, added, already, skipped }),
+        added ? 'success' : 'info'
+    );
+    accounts.filter(a => a.status !== 'ok').forEach(a => {
+        showNotification(_t('Account ••{last4}: nothing imported, it does not add up - {warning}',
+            { last4: a.account_last4, warning: _t((a.warnings || [])[0] || '') }), 'error');
+    });
 }
 
 function handleStatementDrop(event) {
@@ -2668,7 +4653,7 @@ function renderInstallmentPlansList(plans) {
                         ${_t('{amount} over {n} months ({paid}/{n} paid) - {card}', { amount: formatCurrency(p.total_amount, p.currency), n: p.num_installments, paid: p.installments_paid, card: escapeHtml(card?.name || _t('Unknown card')) })}
                     </span>
                 </div>
-                <button type="button" class="icon-btn" onclick="deleteInstallmentPlan(${p.id})" title="${_t('Delete plan and its charges')}">🗑️</button>
+                <button type="button" class="icon-btn" onclick="deleteInstallmentPlan(${p.id})" title="${_t('Delete plan and its charges')}" aria-label="${_t('Delete plan and its charges')}">${ICONS.trash}</button>
             </div>
         `;
     }).join('');
@@ -2704,6 +4689,7 @@ async function saveInstallmentPlan(event) {
 
         document.getElementById('installment-plan-form').reset();
         await loadInstallmentPlans();
+        if (currentView === 'installments') await loadInstallmentsView();
         if (currentView === 'transactions') {
             await loadTransactions(currentFilters, currentPage);
         }
@@ -2720,6 +4706,7 @@ async function deleteInstallmentPlan(id) {
         await API.InstallmentPlans.delete(id);
         showNotification(_t('Installment plan deleted'), 'success');
         await loadInstallmentPlans();
+        if (currentView === 'installments') await loadInstallmentsView();
         if (currentView === 'transactions') {
             await loadTransactions(currentFilters, currentPage);
         }
@@ -2736,8 +4723,6 @@ function showAddCategoryModal() {
     document.getElementById('category-id').value = '';
     document.getElementById('category-color').value = '#6B7280';
     document.getElementById('category-icon').value = '📁';
-    document.getElementById('category-rules-section').hidden = true;
-    document.getElementById('category-rules-list').innerHTML = '';
     document.getElementById('modal-overlay').style.display = 'block';
     document.getElementById('modal-category').style.display = 'block';
 }
@@ -2754,87 +4739,12 @@ async function editCategory(id) {
         document.getElementById('category-icon').value = category.icon || '📁';
         document.getElementById('category-color').value = category.color || '#6B7280';
 
-        document.getElementById('category-rules-section').hidden = false;
-        document.getElementById('new-rule-value').value = '';
-        await loadCategoryRules(category.id);
 
         document.getElementById('modal-overlay').style.display = 'block';
         document.getElementById('modal-category').style.display = 'block';
     } catch (error) {
         console.error('Failed to load category:', error);
         showNotification(_t('Failed to load category'), 'error');
-    }
-}
-
-async function loadCategoryRules(categoryId) {
-    try {
-        const rules = await API.CategorizationRules.getAll(categoryId);
-        renderCategoryRules(rules);
-    } catch (error) {
-        console.error('Failed to load rules:', error);
-        showNotification(_t('Failed to load rules'), 'error');
-    }
-}
-
-const RULE_MATCH_LABELS = {
-    starts_with: 'Starts with',
-    contains: 'Contains',
-    ends_with: 'Ends with',
-    exact: 'Exactly',
-    regex: 'Matches regex',
-};
-
-function renderCategoryRules(rules) {
-    const container = document.getElementById('category-rules-list');
-
-    if (rules.length === 0) {
-        container.innerHTML = `<p class="empty-state-text">${_t("No rules yet - transactions won't be auto-categorized here.")}</p>`;
-        return;
-    }
-
-    container.innerHTML = rules.map(r => `
-        <div class="rule-item">
-            <span class="rule-text">${_t(RULE_MATCH_LABELS[r.match_type] || r.match_type)} "${escapeHtml(r.value)}"</span>
-            <button type="button" class="icon-btn" onclick="deleteCategorizationRule(${r.id})" title="${_t('Delete rule')}">🗑️</button>
-        </div>
-    `).join('');
-}
-
-async function addCategorizationRule() {
-    const matchType = document.getElementById('new-rule-match-type').value;
-    const value = document.getElementById('new-rule-value').value.trim();
-
-    if (!value) {
-        showNotification(_t('Enter text for the rule to match'), 'error');
-        return;
-    }
-    if (!currentCategory) return;
-
-    try {
-        await API.CategorizationRules.create({
-            match_type: matchType,
-            value,
-            category_id: currentCategory.id,
-        });
-        document.getElementById('new-rule-value').value = '';
-        await loadCategoryRules(currentCategory.id);
-        showNotification(_t('Rule added'), 'success');
-    } catch (error) {
-        console.error('Failed to add rule:', error);
-        showNotification(_t('Failed to add rule'), 'error');
-    }
-}
-
-async function deleteCategorizationRule(ruleId) {
-    if (!confirm(_t('Delete this rule?'))) return;
-
-    try {
-        await API.CategorizationRules.delete(ruleId);
-        await loadCategoryRules(currentCategory.id);
-        showNotification(_t('Rule deleted'), 'success');
-    } catch (error) {
-        console.error('Failed to delete rule:', error);
-        showNotification(_t('Failed to delete rule'), 'error');
     }
 }
 
@@ -2939,6 +4849,549 @@ window.showAddEmailSourceModal = showAddEmailSourceModal;
 window.saveEmailSource = saveEmailSource;
 window.updateTransactionCategory = updateTransactionCategory;
 window.deleteTransaction = deleteTransaction;
-window.showFilters = showFilters;
 window.applyFilters = applyFilters;
 window.clearFilters = clearFilters;
+
+// ============================================================================
+// Debt view: "move purchases to installments?" - a fee-based 0% plan (traslado)
+// against paying the next statement in full or carrying it at the card's rate.
+// ============================================================================
+
+const simState = { cardId: null, purchases: [], selected: new Set(), position: null, apr: { CRC: 0, USD: 0 } };
+
+function setupInstallmentSim(costOfDebt) {
+    const section = document.getElementById('debt-sim-section');
+    const cards = debtState.positions.filter(p => p.card_id);
+    section.hidden = !cards.length;
+    if (!cards.length) return;
+    const select = document.getElementById('sim-card');
+    // default: the card with the most new purchases (the next big payment)
+    const next = (p) => debtNum(p.purchases_since_crc) + debtNum(p.purchases_since_usd) * debtState.rate;
+    const best = [...cards].sort((a, b) => next(b) - next(a))[0];
+    if (!cards.some(p => p.card_id === simState.cardId)) simState.cardId = best.card_id;
+    select.innerHTML = cards.map(p => `<option value="${p.card_id}">${escapeHtml(p.card_name)}</option>`).join('');
+    select.value = String(simState.cardId);
+    simState.aprByCard = Object.fromEntries(((costOfDebt && costOfDebt.cards) || [])
+        .map(c => [c.card_id, { CRC: debtNum(c.apr_crc), USD: debtNum(c.apr_usd) }]));
+    simState.termsByCard = Object.fromEntries(((costOfDebt && costOfDebt.cards) || [])
+        .map(c => [c.card_id, { fee: c.installment_fee_pct, months: c.installment_months }]));
+    loadInstallmentSim();
+}
+
+async function loadInstallmentSim() {
+    const cardId = Number(document.getElementById('sim-card').value);
+    if (cardId !== simState.cardId) simState.selected = new Set();
+    simState.cardId = cardId;
+    simState.position = debtState.positions.find(p => p.card_id === cardId);
+    simState.apr = (simState.aprByCard || {})[cardId] || { CRC: 0, USD: 0 };
+    // the card's own installment fee and term from card_terms.toml, when set
+    const terms = (simState.termsByCard || {})[cardId] || {};
+    if (terms.fee != null) document.getElementById('sim-fee').value = parseFloat(terms.fee);
+    if (terms.months) document.getElementById('sim-months').value = terms.months;
+    const after = simState.position && simState.position.cut_date;
+    try {
+        // from the cut day itself: purchases made after the cut-off that day go on the next statement
+        const start = after || '';
+        const data = await apiRequest(`/api/transactions?card_ids=${cardId}&transaction_type=purchase&limit=500${start ? `&start_date=${start}` : ''}`);
+        simState.purchases = (data.transactions || [])
+            .filter(t => !t.installment_plan_id && !t.excluded)
+            .sort((a, b) => debtNum(b.amount) * (b.currency === 'USD' ? debtState.rate : 1) - debtNum(a.amount) * (a.currency === 'USD' ? debtState.rate : 1))
+            .slice(0, 8);
+    } catch (error) {
+        console.error('Failed to load purchases:', error);
+        simState.purchases = [];
+    }
+    renderSimPurchases();
+    renderInstallmentSim();
+}
+
+function toggleSimPurchase(id, on) {
+    if (on) simState.selected.add(id); else simState.selected.delete(id);
+    renderInstallmentSim();
+}
+
+function renderSimPurchases() {
+    const el = document.getElementById('sim-purchases');
+    if (!simState.purchases.length) {
+        el.innerHTML = `<p class="dempty-line">${_t('No purchases on this card since the last statement.')}</p>`;
+        return;
+    }
+    el.innerHTML = `<div class="dsim-list">
+        <div class="dsim-caption">${_t('Largest purchases since the last statement')}</div>
+        ${simState.purchases.map(t => `
+            <label class="dsim-item">
+                <input type="checkbox" ${simState.selected.has(t.id) ? 'checked' : ''} onchange="toggleSimPurchase(${t.id}, this.checked)">
+                <span class="dsim-name">${escapeHtml(t.commerce_name || '')}<span class="dmuted"> · ${formatDate(t.date)}</span></span>
+                <span class="dsim-amt">${debtMoney(t.amount, t.currency)}</span>
+            </label>`).join('')}
+    </div>`;
+}
+
+// Monthly rate r at which paying `cuota` for n months repays `principal` (bisection).
+function simEquivalentAnnualRate(principal, cuota, n) {
+    if (cuota * n <= principal) return 0;
+    let lo = 0, hi = 1;
+    const pv = (r) => cuota * (1 - Math.pow(1 + r, -n)) / r;
+    for (let i = 0; i < 80; i++) {
+        const mid = (lo + hi) / 2;
+        if (pv(mid) > principal) lo = mid; else hi = mid;
+    }
+    return (lo + hi) / 2 * 12 * 100;
+}
+
+function renderInstallmentSim() {
+    const el = document.getElementById('sim-result');
+    const p = simState.position;
+    if (!p) { el.innerHTML = ''; return; }
+    const rate = debtState.rate;
+    const fee = Math.max(0, parseFloat(document.getElementById('sim-fee').value) || 0) / 100;
+    const n = Math.max(1, parseInt(document.getElementById('sim-months').value) || 1);
+    const crcOf = (amount, cur) => debtNum(amount) * (cur === 'USD' ? rate : 1);
+    const nextPayment = debtNum(p.purchases_since_crc) + debtNum(p.purchases_since_usd) * rate;
+    const chosen = simState.purchases.filter(t => simState.selected.has(t.id));
+    const moved = chosen.reduce((a, t) => a + crcOf(t.amount, t.currency), 0);
+    const money = (v) => debtMoney(v, 'CRC');
+
+    if (!chosen.length) {
+        el.innerHTML = `<p class="dmuted dsim-hint">${_t('Pick one or more purchases above to compare. The next statement payment so far: {amount} (in colones, dollars at ₡{rate}).', {
+            amount: money(nextPayment), rate: rate.toLocaleString(I18N.locale()) })}</p>`;
+        return;
+    }
+
+    const feeTotal = moved * fee;
+    const cuota = moved * (1 + fee) / n;
+    const nextWith = nextPayment - moved + cuota;
+    const equivalent = simEquivalentAnnualRate(moved, cuota, n);
+    const apr = chosen.some(t => t.currency === 'USD') && !chosen.some(t => t.currency === 'CRC') ? simState.apr.USD : simState.apr.CRC;
+    // Carrying the same amount on the card, paying the same cuota each month.
+    const carry = apr > 0 ? simulatePayoff({ balance: moved, annualRate: apr, payment: cuota, spend: 0 }) : null;
+    // Months of card interest the fee is worth, and when carrying becomes the dearer option.
+    const monthly = apr / 100 / 12;
+    let breakEven = null;
+    if (monthly > 0) {
+        for (let k = 1; k <= 60; k++) {
+            const r = simulatePayoff({ balance: moved, annualRate: apr, payment: moved / k + moved * monthly, spend: 0 });
+            if (r.totalInterest >= feeTotal) { breakEven = k; break; }
+        }
+    }
+
+    el.innerHTML = `
+        <table class="dtable dsim-table">
+            <thead><tr><th></th><th>${_t('Next statement payment')}</th><th>${_t('Then per month')}</th><th>${_t('Total cost')}</th></tr></thead>
+            <tbody>
+                <tr><td>${_t('Pay everything in full')}</td><td>${money(nextPayment)}</td><td><span class="dmuted">—</span></td><td>${money(0)}</td></tr>
+                <tr class="strong"><td>${_tp(n, 'Move {amount} to {n} installment', 'Move {amount} to {n} installments', { amount: money(moved) })}</td>
+                    <td>${money(nextWith)}<br><span class="dmuted">${_t('{amount} less', { amount: formatCurrency(nextPayment - nextWith, 'CRC') })}</span></td>
+                    <td>${money(cuota)}<br><span class="dmuted">${_tp(n - 1, '{n} more month', '{n} more months')}</span></td>
+                    <td>${money(feeTotal)}<br><span class="dmuted">${_t('fee')}</span></td></tr>
+                ${carry ? `<tr><td>${_t('Leave it on the card at {rate}, paying the same per month', { rate: `${apr.toFixed(2)}%` })}</td>
+                    <td>${money(nextPayment - moved + Math.min(cuota, moved))}</td>
+                    <td>${money(cuota)}<br><span class="dmuted">${carry.months ? _tp(carry.months, '{n} month', '{n} months') : _t('never paid off')}</span></td>
+                    <td>${money(carry.totalInterest)}<br><span class="dmuted">${_t('interest')}</span></td></tr>` : ''}
+            </tbody>
+        </table>
+        <ul class="dsim-notes">
+            <li>${_t('The fee works out to about {rate}% a year{compare}.', {
+                rate: equivalent.toFixed(1),
+                compare: apr > 0 ? _t(' (the card charges {apr}%)', { apr: apr.toFixed(2) }) : '' })}</li>
+            ${breakEven ? `<li>${_t('If you could pay it off in less than {n} months anyway, leaving it on the card costs less than the {fee} fee - the installments only pay off for longer.', { n: breakEven, fee: formatCurrency(feeTotal, 'CRC') })}</li>` : ''}
+            <li>${_t('Assumes the fee is spread over the installments and the rest of the statement is paid in full. Not paying in full can also cost interest on the other purchases - check how your bank charges it.')}</li>
+        </ul>`;
+}
+
+// ============================================================================
+// Transactions: period picker - all time, a preset, a month (‹ › to step), or a
+// custom range. Relative presets ("this month") are remembered as such, so they
+// stay current on the next visit. It fills the start/end date inputs that the
+// filters read.
+// ============================================================================
+
+const TX_PERIOD_KEY = 'txPeriod';
+let txPeriod = (() => {
+    try { return JSON.parse(localStorage.getItem(TX_PERIOD_KEY)) || { mode: 'all' }; } catch (e) { return { mode: 'all' }; }
+})();
+let txPeriodYear = new Date().getFullYear();
+
+const isoDay = (d) => formatDateForInput(d);
+
+// The billing cycle in progress, from the cut day most credit cards share (18 if unknown).
+function currentCardCycle() {
+    const days = (allCards || []).filter(c => c.card_type !== 'debit' && c.cutoff_day).map(c => c.cutoff_day);
+    const counts = days.reduce((a, d) => ({ ...a, [d]: (a[d] || 0) + 1 }), {});
+    const cut = Number(Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0]) || 18;
+    const now = new Date();
+    const y = now.getFullYear(), m = now.getMonth() + (now.getDate() > cut ? 1 : 0);
+    const end = new Date(y, m, Math.min(cut, new Date(y, m + 1, 0).getDate()));
+    const prevEnd = new Date(y, m - 1, Math.min(cut, new Date(y, m, 0).getDate()));
+    return { start: isoDay(new Date(prevEnd.getFullYear(), prevEnd.getMonth(), prevEnd.getDate() + 1)), end: isoDay(end) };
+}
+
+function txPeriodRange(p) {
+    const now = new Date();
+    const y = now.getFullYear(), m = now.getMonth();
+    const month = (yy, mm) => ({ start: isoDay(new Date(yy, mm, 1)), end: isoDay(new Date(yy, mm + 1, 0)) });
+    if (p.mode === 'month') return month(p.year, p.month);
+    if (p.mode === 'range') return { start: p.start || '', end: p.end || '' };
+    if (p.mode === 'preset') {
+        if (p.preset === 'this-month') return month(y, m);
+        if (p.preset === 'card-cycle') return currentCardCycle();
+        if (p.preset === 'last-month') return month(y, m - 1);
+        if (p.preset === '30d') return { start: isoDay(new Date(y, m, now.getDate() - 29)), end: isoDay(now) };
+        if (p.preset === 'this-year') return { start: `${y}-01-01`, end: `${y}-12-31` };
+    }
+    return { start: '', end: '' };
+}
+
+// The month a period stands for, if it is exactly one month (for ‹ › and the grid).
+function txPeriodMonth(p) {
+    const now = new Date();
+    if (p.mode === 'month') return { year: p.year, month: p.month };
+    if (p.mode === 'preset' && p.preset === 'this-month') return { year: now.getFullYear(), month: now.getMonth() };
+    if (p.mode === 'preset' && p.preset === 'last-month') {
+        const d = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+        return { year: d.getFullYear(), month: d.getMonth() };
+    }
+    return null;
+}
+
+function txPeriodLabel(p) {
+    const presets = { 'card-cycle': (() => { const c = currentCardCycle(); return _t('Card cycle ({start} – {end})', {
+        start: parseDate(c.start).toLocaleDateString(I18N.locale(), { day: 'numeric', month: 'short' }),
+        end: parseDate(c.end).toLocaleDateString(I18N.locale(), { day: 'numeric', month: 'short' }) }); })(),
+        'this-month': _t('This month'), 'last-month': _t('Last month'), '30d': _t('Last 30 days'), 'this-year': _t('This year') };
+    if (p.mode === 'preset') return presets[p.preset] || _t('All time');
+    if (p.mode === 'month') {
+        const label = new Date(p.year, p.month, 1).toLocaleString(I18N.locale(), { month: 'long', year: 'numeric' });
+        return label.charAt(0).toUpperCase() + label.slice(1);
+    }
+    if (p.mode === 'range') {
+        const short = (s) => parseDate(s).toLocaleDateString(I18N.locale(), { day: 'numeric', month: 'short', year: 'numeric' });
+        if (p.start && p.end) return `${short(p.start)} – ${short(p.end)}`;
+        if (p.start) return _t('From {date}', { date: short(p.start) });
+        if (p.end) return _t('Until {date}', { date: short(p.end) });
+    }
+    return _t('All time');
+}
+
+function renderTxPeriod() {
+    const { start, end } = txPeriodRange(txPeriod);
+    document.getElementById('filter-start-date').value = start;
+    document.getElementById('filter-end-date').value = end;
+    document.getElementById('tx-period-label').textContent = txPeriodLabel(txPeriod);
+    document.getElementById('tx-period-btn').classList.toggle('is-set', txPeriod.mode !== 'all');
+    const single = txPeriodMonth(txPeriod);
+    document.getElementById('tx-period-prev').hidden = !single;
+    document.getElementById('tx-period-next').hidden = !single;
+    document.querySelectorAll('#tx-period-pop [data-preset]').forEach(b => b.classList.toggle('active',
+        (txPeriod.mode === 'all' && b.dataset.preset === 'all') || (txPeriod.mode === 'preset' && txPeriod.preset === b.dataset.preset)));
+    renderTxPeriodGrid();
+}
+
+function renderTxPeriodGrid() {
+    document.getElementById('tx-period-year').textContent = txPeriodYear;
+    const now = new Date();
+    const single = txPeriodMonth(txPeriod);
+    document.getElementById('tx-period-grid').innerHTML = Array.from({ length: 12 }, (_, i) => {
+        const name = new Date(txPeriodYear, i, 1).toLocaleString(I18N.locale(), { month: 'short' }).replace('.', '');
+        const active = single && single.year === txPeriodYear && single.month === i;
+        const current = now.getFullYear() === txPeriodYear && now.getMonth() === i;
+        return `<button type="button" class="${active ? 'active' : ''} ${current ? 'is-current' : ''}"
+            onclick="setTxPeriod({ mode: 'month', year: ${txPeriodYear}, month: ${i} })">${escapeHtml(name)}</button>`;
+    }).join('');
+}
+
+function setTxPeriod(p, { apply = true } = {}) {
+    txPeriod = p;
+    try { localStorage.setItem(TX_PERIOD_KEY, JSON.stringify(p)); } catch (e) { /* private mode */ }
+    const single = txPeriodMonth(p);
+    if (single) txPeriodYear = single.year;
+    renderTxPeriod();
+    toggleTxPeriod(false);
+    if (apply) applyFilters();
+}
+
+function stepTxPeriod(dir) {
+    const single = txPeriodMonth(txPeriod);
+    if (!single) return;
+    const d = new Date(single.year, single.month + dir, 1);
+    setTxPeriod({ mode: 'month', year: d.getFullYear(), month: d.getMonth() });
+}
+
+function stepTxPeriodYear(dir) {
+    txPeriodYear += dir;
+    renderTxPeriodGrid();
+}
+
+function applyTxRange() {
+    let start = document.getElementById('filter-start-date').value;
+    let end = document.getElementById('filter-end-date').value;
+    if (start && end && start > end) [start, end] = [end, start];
+    setTxPeriod(start || end ? { mode: 'range', start, end } : { mode: 'all' });
+}
+
+function toggleTxPeriod(force) {
+    const pop = document.getElementById('tx-period-pop');
+    const open = force !== undefined ? force : pop.hidden;
+    if (open) {
+        const single = txPeriodMonth(txPeriod);
+        txPeriodYear = single ? single.year : new Date().getFullYear();
+        renderTxPeriodGrid();
+    }
+    pop.hidden = !open;
+    document.getElementById('tx-period-btn').setAttribute('aria-expanded', String(open));
+}
+
+// Close on a click outside or Escape.
+document.addEventListener('click', (e) => {
+    const pop = document.getElementById('tx-period-pop');
+    if (pop && !pop.hidden && !e.target.closest('#tx-period')) toggleTxPeriod(false);
+});
+document.addEventListener('keydown', (e) => {
+    const pop = document.getElementById('tx-period-pop');
+    if (e.key === 'Escape' && pop && !pop.hidden) {
+        toggleTxPeriod(false);
+        document.getElementById('tx-period-btn').focus();
+    }
+});
+
+// The saved period applies from the first load of the list (and follows language changes).
+document.addEventListener('DOMContentLoaded', () => {
+    renderTxPeriod();
+    const { start, end } = txPeriodRange(txPeriod);
+    if (start || end) currentFilters = { ...currentFilters, start_date: start, end_date: end };
+});
+window.addEventListener('i18n:change', () => renderTxPeriod());
+
+
+// ============================================================================
+// Tasa Cero (a tab of Cards): every installment plan, what is left and when it ends
+// ============================================================================
+
+function installmentFigures(p) {
+    // total_amount is what was left when the plan was entered (the full price for a new one).
+    const counted = p.num_installments - p.starting_installment_number + 1;
+    const cuota = counted > 0 ? parseFloat(p.total_amount) / counted : 0;
+    const paid = Math.min(p.installments_paid || 0, p.num_installments);
+    const left = Math.max(p.num_installments - paid, 0);
+    const today = new Date();
+    // The last cuota: `left` more charges after this month's charge day.
+    const next = new Date(today.getFullYear(), today.getMonth() + (today.getDate() >= p.charge_day ? 1 : 0), p.charge_day);
+    const last = new Date(next.getFullYear(), next.getMonth() + left - 1, p.charge_day);
+    return { cuota, paid, left, remaining: cuota * left, next, last };
+}
+
+async function loadInstallmentsView() {
+    try {
+        const [plans, cards] = await Promise.all([API.InstallmentPlans.getAll(), API.Cards.getAll()]);
+        allCards = cards;
+        renderInstallmentsView(plans, cards);
+    } catch (error) {
+        console.error('Failed to load installment plans:', error);
+        showNotification(_t('Failed to load installment plans'), 'error');
+    }
+}
+
+function renderInstallmentsView(plans, cards) {
+    const byId = Object.fromEntries(cards.map(c => [c.id, c]));
+    const summary = document.getElementById('installments-summary');
+    const list = document.getElementById('installments-list');
+    if (!plans.length) {
+        summary.innerHTML = '';
+        list.innerHTML = `<div class="tc-empty">
+            <strong>${_t('No Tasa Cero purchases yet')}</strong>
+            <span class="dmuted">${_t('Add one with "+ Tasa Cero", or split an existing purchase from Transactions.')}</span></div>`;
+        return;
+    }
+    const rows = plans.map(p => ({ p, f: installmentFigures(p) }))
+        .sort((a, b) => (a.f.left === 0) - (b.f.left === 0) || a.f.last - b.f.last);
+    const active = rows.filter(r => r.f.left > 0);
+    const per = (key) => ['CRC', 'USD'].map(cur => [cur, active.filter(r => r.p.currency === cur)
+        .reduce((a, r) => a + r.f[key], 0)]).filter(([, v]) => v > 0.005);
+    const fmt = (pairs) => pairs.length ? pairs.map(([c, v]) => `<span class="money-value">${formatCurrency(v, c)}</span>`).join(' + ') : '—';
+    const lastEnd = active.reduce((a, r) => (r.f.last > a ? r.f.last : a), null);
+    const month = (d) => d.toLocaleDateString(I18N.locale(), { month: 'short', year: 'numeric' });
+
+    summary.innerHTML = `
+        <div class="tc-stat"><div class="tc-stat-label">${_t('Active plans')}</div><div class="tc-stat-value">${active.length}</div></div>
+        <div class="tc-stat"><div class="tc-stat-label">${_t('Cuotas per month')}</div><div class="tc-stat-value">${fmt(per('cuota'))}</div></div>
+        <div class="tc-stat"><div class="tc-stat-label">${_t('Still to pay')}</div><div class="tc-stat-value">${fmt(per('remaining'))}</div></div>
+        <div class="tc-stat"><div class="tc-stat-label">${_t('All done by')}</div><div class="tc-stat-value">${lastEnd ? month(lastEnd) : '—'}</div></div>`;
+
+    list.innerHTML = rows.map(({ p, f }) => {
+        const card = byId[p.card_id] || {};
+        const pct = Math.round(f.paid / p.num_installments * 100);
+        const done = f.left === 0;
+        return `<div class="tc-row${done ? ' is-done' : ''}">
+            <div class="tc-main">
+                <span class="due-swatch" style="background:${escapeHtml(card.color || '#4F46E5')}"></span>
+                <div>
+                    <div class="tc-name">${escapeHtml(p.description)}</div>
+                    <div class="tc-meta">${escapeHtml(card.name || _t('Unknown card'))} · ${_t('charged on the {day}', { day: dayOrdinal(p.charge_day) })}</div>
+                </div>
+            </div>
+            <div class="tc-progress">
+                <div class="tc-progress-label">${_t('{paid} of {n} cuotas', { paid: f.paid, n: p.num_installments })}
+                    <span class="dmuted">${done ? _t('Finished') : _t('ends {month}', { month: month(f.last) })}</span></div>
+                <span class="budget-bar"><span class="budget-fill" style="width:${pct}%"></span></span>
+            </div>
+            <div class="tc-figure"><div class="due-label">${_t('Cuota')}</div><div class="tc-amount money-value">${formatCurrency(f.cuota, p.currency)}</div></div>
+            <div class="tc-figure"><div class="due-label">${_t('Left')}</div><div class="tc-amount money-value">${done ? '—' : formatCurrency(f.remaining, p.currency)}</div></div>
+            <button type="button" class="icon-btn" onclick="deleteInstallmentPlan(${p.id})" title="${_t('Delete plan and its charges')}" aria-label="${_t('Delete plan and its charges')}">${ICONS.trash}</button>
+        </div>`;
+    }).join('');
+}
+
+// ============================================================================
+// Recurring payments (Transactions tab): tracked monthly payments + ones detected
+// in the transactions (same merchant, about the same amount, 3+ months)
+// ============================================================================
+
+async function loadRecurringList() {
+    const container = document.getElementById('transactions-table');
+    container.className = 'transactions-table tx-layout-recurring';
+    document.getElementById('transaction-pagination').innerHTML = '';
+    try {
+        const [subs, insights, overview] = await Promise.all([
+            API.Subscriptions.getAll(),
+            API.Analytics.getInsights().catch(() => ({ recurring: [] })),
+            API.Budgets.getOverview().catch(() => null),
+        ]);
+        const rate = overview ? parseFloat(overview.settings.usd_to_crc_rate) : 0;
+        const active = subs.filter(s => s.is_active);
+        const monthlyCrc = active.reduce((a, s) => a + parseFloat(s.amount) * (s.currency === 'USD' ? rate : 1), 0);
+        renderTransactionTotals(active.length ? { CRC: { total: monthlyCrc, count: active.length } } : {});
+        document.getElementById('transaction-totals').innerHTML = active.length
+            ? `<span class="transaction-totals-item"><strong class="money-value">${formatCurrency(monthlyCrc, 'CRC')}</strong> ${_t('a month in {n} recurring payments', { n: active.length })} · <span class="money-value">${formatCurrency(monthlyCrc * 12, 'CRC')}</span> ${_t('a year')}</span>`
+            : '';
+
+        const tracked = new Set(subs.map(s => s.name.trim().toUpperCase()));
+        const detected = (insights.recurring || []).filter(r => !tracked.has(r.name.trim().toUpperCase()));
+        const today = new Date().getDate();
+        const nextIn = (day) => {
+            const d = day - today;
+            return d === 0 ? _t('today') : d > 0 ? _tp(d, 'in {n} day', 'in {n} days', { n: d }) : _t('next month');
+        };
+
+        const trackedHtml = subs.length ? subs.sort((a, b) => a.billing_day - b.billing_day).map(s => `
+            <div class="rec-row${s.is_active ? '' : ' is-off'}">
+                <div class="rec-day"><span>${s.billing_day}</span></div>
+                <div class="rec-main">
+                    <div class="rec-name">${escapeHtml(s.name)}</div>
+                    <div class="rec-meta">${s.category ? `${escapeHtml(s.category.icon || '')} ${escapeHtml(_tc(s.category.name))} · ` : ''}${s.is_active ? nextIn(s.billing_day) : _t('Paused')}</div>
+                </div>
+                <div class="rec-amount money-value">${formatCurrency(s.amount, s.currency)}</div>
+                <div class="transaction-actions">
+                    <button class="btn btn-secondary btn-sm" onclick="toggleSubscription(${s.id}, ${!s.is_active})">${s.is_active ? _t('Pause') : _t('Resume')}</button>
+                    <button class="icon-btn" onclick="editSubscription(${s.id})" title="${_t('Edit')}" aria-label="${_t('Edit')}">${ICONS.edit}</button>
+                    <button class="icon-btn" onclick="deleteSubscription(${s.id})" title="${_t('Delete')}" aria-label="${_t('Delete')}">${ICONS.trash}</button>
+                </div>
+            </div>`).join('')
+            : `<p class="empty-state-text">${_t('Nothing tracked yet - add one, or track one of the payments found below.')}</p>`;
+
+        const detectedHtml = detected.length ? detected.map((r, i) => `
+            <div class="rec-row rec-detected">
+                <div class="rec-day"><span>${new Date(r.last_date + 'T00:00').getDate()}</span></div>
+                <div class="rec-main">
+                    <div class="rec-name">${escapeHtml(r.name)}</div>
+                    <div class="rec-meta">${_tp(r.months, 'seen in {n} month', 'seen in {n} months', { n: r.months })} · ${_t('last {date}', { date: formatDate(r.last_date) })}</div>
+                </div>
+                <div class="rec-amount money-value">${formatCurrency(r.monthly, 'CRC')}</div>
+                <div class="transaction-actions">
+                    <button class="btn btn-secondary btn-sm" onclick="trackDetectedRecurring(${i})">${_t('Track')}</button>
+                </div>
+            </div>`).join('')
+            : `<p class="empty-state-text">${_t('No other repeating charges found in the last months.')}</p>`;
+        window._detectedRecurring = detected;
+
+        container.innerHTML = `
+            <section class="rec-section">
+                <h4 class="rec-title">${_t('Your monthly payments')}</h4>
+                ${trackedHtml}
+            </section>
+            <section class="rec-section">
+                <h4 class="rec-title">${_t('Found in your transactions')}</h4>
+                <p class="field-hint">${_t('Same place, about the same amount, in several months. Track the ones that really are monthly.')}</p>
+                ${detectedHtml}
+            </section>`;
+    } catch (error) {
+        console.error('Failed to load recurring payments:', error);
+        container.innerHTML = `<p class="empty-state-text">${_t('Failed to load recurring payments')}</p>`;
+    }
+}
+
+function fillSubscriptionCategories(selected) {
+    const select = document.getElementById('subscription-category');
+    select.innerHTML = `<option value="">${_t('None')}</option>` + allCategories
+        .filter(c => c.category_type !== 'income')
+        .map(c => `<option value="${c.id}">${escapeHtml(_tc(c.name))}</option>`).join('');
+    select.value = selected ? String(selected) : '';
+}
+
+function showSubscriptionModal(prefill = {}) {
+    document.getElementById('subscription-form').reset();
+    document.getElementById('subscription-id').value = prefill.id || '';
+    document.getElementById('subscription-modal-title').textContent = prefill.id ? _t('Edit Recurring Payment') : _t('Recurring Payment');
+    document.getElementById('subscription-name').value = prefill.name || '';
+    document.getElementById('subscription-amount').value = prefill.amount ? parseFloat(prefill.amount) : '';
+    document.getElementById('subscription-currency').value = prefill.currency || 'CRC';
+    document.getElementById('subscription-day').value = prefill.billing_day || new Date().getDate();
+    fillSubscriptionCategories(prefill.category_id);
+    document.getElementById('modal-overlay').style.display = 'block';
+    document.getElementById('modal-subscription').style.display = 'block';
+}
+
+async function editSubscription(id) {
+    const s = (await API.Subscriptions.getAll()).find(x => x.id === id);
+    if (s) showSubscriptionModal(s);
+}
+
+function trackDetectedRecurring(index) {
+    const r = (window._detectedRecurring || [])[index];
+    if (!r) return;
+    showSubscriptionModal({
+        name: r.name, amount: Math.round(parseFloat(r.monthly) * 100) / 100, currency: 'CRC',
+        billing_day: new Date(r.last_date + 'T00:00').getDate(),
+    });
+}
+
+async function saveSubscription(event) {
+    event.preventDefault();
+    const id = document.getElementById('subscription-id').value;
+    const data = {
+        name: document.getElementById('subscription-name').value.trim(),
+        amount: parseFloat(document.getElementById('subscription-amount').value),
+        currency: document.getElementById('subscription-currency').value,
+        billing_day: parseInt(document.getElementById('subscription-day').value, 10),
+        category_id: document.getElementById('subscription-category').value
+            ? parseInt(document.getElementById('subscription-category').value, 10) : null,
+    };
+    try {
+        if (id) await API.Subscriptions.update(id, data);
+        else await API.Subscriptions.create(data);
+        closeModal();
+        showNotification(_t('Recurring payment saved'), 'success');
+        if (currentView === 'transactions') await loadRecurringList();
+    } catch (error) {
+        console.error('Failed to save recurring payment:', error);
+        showNotification(_t('Failed: {error}', { error: _t(error.message) }), 'error');
+    }
+}
+
+async function toggleSubscription(id, active) {
+    try {
+        await API.Subscriptions.update(id, { is_active: active });
+        await loadRecurringList();
+    } catch (error) {
+        showNotification(_t('Failed: {error}', { error: _t(error.message) }), 'error');
+    }
+}
+
+async function deleteSubscription(id) {
+    if (!confirm(_t('Delete this recurring payment?'))) return;
+    try {
+        await API.Subscriptions.delete(id);
+        await loadRecurringList();
+    } catch (error) {
+        showNotification(_t('Failed: {error}', { error: _t(error.message) }), 'error');
+    }
+}

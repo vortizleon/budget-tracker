@@ -39,7 +39,8 @@ def get_spending_by_category(
     ).join(
         models.Transaction, models.Transaction.category_id == models.Category.id
     ).filter(
-        models.Transaction.transaction_type == transaction_type
+        models.Transaction.transaction_type == transaction_type,
+        models.Transaction.excluded == False,
     )
 
     # Apply filters
@@ -114,7 +115,7 @@ def get_daily_spending(
             models.Transaction.date >= start_date,
             models.Transaction.date <= end_date,
             models.Transaction.currency == currency,
-            models.Transaction.transaction_type == 'purchase'
+            models.Transaction.transaction_type == 'purchase', models.Transaction.excluded == False
         )
     ).group_by(models.Transaction.date)
 
@@ -157,7 +158,7 @@ def get_monthly_trends(
         and_(
             models.Transaction.date >= start_date,
             models.Transaction.currency == 'CRC',
-            models.Transaction.transaction_type == 'purchase'
+            models.Transaction.transaction_type == 'purchase', models.Transaction.excluded == False
         )
     ).group_by(func.strftime('%Y-%m', models.Transaction.date))
 
@@ -169,7 +170,7 @@ def get_monthly_trends(
         and_(
             models.Transaction.date >= start_date,
             models.Transaction.currency == 'USD',
-            models.Transaction.transaction_type == 'purchase'
+            models.Transaction.transaction_type == 'purchase', models.Transaction.excluded == False
         )
     ).group_by(func.strftime('%Y-%m', models.Transaction.date))
 
@@ -180,7 +181,7 @@ def get_monthly_trends(
     ).filter(
         and_(
             models.Transaction.date >= start_date,
-            models.Transaction.transaction_type == 'purchase'
+            models.Transaction.transaction_type == 'purchase', models.Transaction.excluded == False
         )
     ).group_by(func.strftime('%Y-%m', models.Transaction.date))
 
@@ -240,7 +241,7 @@ def get_top_merchants(
     ).filter(
         and_(
             models.Transaction.commerce_name.isnot(None),
-            models.Transaction.transaction_type == 'purchase'
+            models.Transaction.transaction_type == 'purchase', models.Transaction.excluded == False
         )
     )
 
@@ -299,7 +300,7 @@ def get_spending_by_card(
             and_(
                 models.Transaction.card_id == card_id,
                 models.Transaction.currency == currency,
-                models.Transaction.transaction_type == 'purchase',
+                models.Transaction.transaction_type == 'purchase', models.Transaction.excluded == False,
                 *date_filters
             )
         ).scalar() or Decimal(0)
@@ -333,7 +334,7 @@ def get_dashboard_summary(db: Session) -> schemas.DashboardSummary:
     total_spent_crc = db.query(func.sum(models.Transaction.amount)).filter(
         and_(
             models.Transaction.currency == 'CRC',
-            models.Transaction.transaction_type == 'purchase'
+            models.Transaction.transaction_type == 'purchase', models.Transaction.excluded == False
         )
     ).scalar() or Decimal(0)
 
@@ -341,7 +342,7 @@ def get_dashboard_summary(db: Session) -> schemas.DashboardSummary:
     total_spent_usd = db.query(func.sum(models.Transaction.amount)).filter(
         and_(
             models.Transaction.currency == 'USD',
-            models.Transaction.transaction_type == 'purchase'
+            models.Transaction.transaction_type == 'purchase', models.Transaction.excluded == False
         )
     ).scalar() or Decimal(0)
 
@@ -367,7 +368,9 @@ def get_dashboard_summary(db: Session) -> schemas.DashboardSummary:
     ).scalar() or 0
 
     # Uncategorized transactions
+    # Only spending needs a category - card payments and redemptions have none.
     uncategorized_count = db.query(func.count(models.Transaction.id)).filter(
+        models.Transaction.transaction_type == 'purchase',
         models.Transaction.category_id.is_(None)
     ).scalar() or 0
 
@@ -382,7 +385,7 @@ def get_dashboard_summary(db: Session) -> schemas.DashboardSummary:
             models.Transaction.date >= month_start,
             models.Transaction.date <= month_end,
             models.Transaction.currency == 'CRC',
-            models.Transaction.transaction_type == 'purchase'
+            models.Transaction.transaction_type == 'purchase', models.Transaction.excluded == False
         )
     ).scalar() or Decimal(0)
 
@@ -392,7 +395,7 @@ def get_dashboard_summary(db: Session) -> schemas.DashboardSummary:
             models.Transaction.date >= month_start,
             models.Transaction.date <= month_end,
             models.Transaction.currency == 'USD',
-            models.Transaction.transaction_type == 'purchase'
+            models.Transaction.transaction_type == 'purchase', models.Transaction.excluded == False
         )
     ).scalar() or Decimal(0)
 

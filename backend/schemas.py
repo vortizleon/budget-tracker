@@ -173,6 +173,7 @@ class TransactionBase(BaseModel):
     installment_plan_id: Optional[int] = None
     installment_number: Optional[int] = None
     is_reconciled: bool = False
+    excluded: bool = False
 
 
 class TransactionCreate(TransactionBase):
@@ -193,6 +194,7 @@ class TransactionUpdate(BaseModel):
     category_id: Optional[int] = None
     notes: Optional[str] = None
     is_reconciled: Optional[bool] = None
+    excluded: Optional[bool] = None
     installment_plan_id: Optional[int] = None
     installment_number: Optional[int] = None
 
@@ -553,6 +555,9 @@ class BudgetDebtLine(BaseModel):
     installments_crc: Decimal  # the Tasa Cero part of spend_*
     installments_usd: Decimal
     amount: Decimal  # CRC
+    # "plan": the payoff plan's payment for the month; "paid": what was really paid
+    # toward the old balance (used when it is more than the plan, or there is no plan)
+    source: str = "plan"
 
 
 class IncomeEntryCreate(BaseModel):
@@ -561,6 +566,8 @@ class IncomeEntryCreate(BaseModel):
     amount: Decimal = Field(gt=0)
     currency: str = "CRC"
     description: Optional[str] = None
+    pending: bool = False   # owed to the person, not received yet
+    is_extra: bool = False  # aguinaldo, bonus, stocks, paid back - on top of the salary
 
 
 class IncomeEntryResponse(IncomeEntryCreate):
@@ -575,14 +582,29 @@ class BudgetSettingsUpdate(BaseModel):
     """Schema for updating budget settings (all fields optional)."""
     expected_monthly_income: Optional[Decimal] = Field(None, ge=0)
     usd_to_crc_rate: Optional[Decimal] = Field(None, gt=0)
+    cards_by_cycle: Optional[bool] = None
 
 
 class BudgetSettingsResponse(BaseModel):
     """Schema for budget settings response."""
     expected_monthly_income: Optional[Decimal] = None
     usd_to_crc_rate: Decimal
+    cards_by_cycle: bool = True
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class BudgetCardCycle(BaseModel):
+    """A credit card's billing cycle counted in the month (cards_by_cycle):
+    its purchases are what the next payment of that card will be."""
+    card_id: int
+    card_name: str
+    start: date  # day after the previous cut
+    end: date    # the cut day in this month
+    due_date: Optional[date] = None  # when it's paid, if the card's due day is known
+    is_open: bool  # the cut hasn't happened yet - more purchases can still land
+    spent: Decimal  # CRC, USD converted
+    others: Decimal = Decimal(0)  # charges for someone else (excluded) - not spending, still paid
 
 
 class BudgetOverview(BaseModel):
@@ -591,6 +613,18 @@ class BudgetOverview(BaseModel):
     settings: BudgetSettingsResponse
     income_entries: List[IncomeEntryResponse]
     income_received: Decimal  # CRC total logged for the month
+    pending_income: List[IncomeEntryResponse] = []   # still to collect (any month)
+    pending_income_crc: Decimal = Decimal(0)
+    # Budgets are a % of the regular (expected) income; income above it is "extra"
+    # (bonus, stocks) and covers card debt first - only debt beyond it shrinks budgets.
+    budget_base: Decimal = Decimal(0)
+    regular_received: Decimal = Decimal(0)   # salary logged so far this month
+    extra_received: Decimal = Decimal(0)     # entries marked extra
+    extra_income: Decimal = Decimal(0)
+    debt_from_extra: Decimal = Decimal(0)     # card debt covered by the extra income
+    debt_from_budgets: Decimal = Decimal(0)   # the rest: what the budgets shrink for
+    # Charges for someone else (excluded from spending) in the month's windows: still paid.
+    others_to_pay: Decimal = Decimal(0)
     income_base: Decimal  # what percentages are applied to
     lines: List[BudgetLine]
     debt_lines: List[BudgetDebtLine]
@@ -602,6 +636,11 @@ class BudgetOverview(BaseModel):
     total_spent: Decimal
     unbudgeted: Decimal  # income_base - debt - total_budgeted (savings / free money)
     unbudgeted_spent: Decimal  # spending in categories with no budget
+    # With cards_by_cycle: each card's cycle, and the rest of the month's
+    # spending (debit, cash, cards without a cut day) by calendar month.
+    card_cycles: List[BudgetCardCycle] = []
+    spent_by_cycle: Decimal = Decimal(0)
+    spent_by_month: Decimal = Decimal(0)
 
 
 # ============================================================================
@@ -620,6 +659,8 @@ class CardPayoffPlanUpdate(BaseModel):
     monthly_payment_usd: Decimal = Field(default=0, ge=0)
     monthly_spend_crc: Optional[Decimal] = Field(default=None, ge=0)
     monthly_spend_usd: Optional[Decimal] = Field(default=None, ge=0)
+    # Follow the latest statement and the payments logged since it automatically.
+    auto_update: bool = False
 
 
 class StatementSnapshot(BaseModel):
@@ -661,6 +702,8 @@ class ForecastLine(BaseModel):
     category_id: Optional[int] = None  # None = transactions with no category
     category_name: str
     category_icon: Optional[str] = None
+    category_color: Optional[str] = None
+    kind: str  # "everyday" (steerable, frequent purchases) | "planned" (bills, big occasional buys)
     budget: Optional[Decimal] = None  # after debt; None = no budget
     spent_so_far: Decimal  # through today, cuotas included
     scheduled: Decimal  # Tasa Cero cuotas still to come this month
@@ -674,22 +717,89 @@ class ForecastLine(BaseModel):
     rest_from_pace: Decimal  # pace for the days left
     rest: Decimal  # the blended estimate actually used
     pace_weight: Decimal  # 0..1, how much `rest` leans on pace
+    one_off: Decimal = Decimal(0)  # unusually large purchases this month, not extrapolated
+    room_left: Optional[Decimal] = None  # budget - spent - scheduled cuotas
+    room_per_day: Optional[Decimal] = None  # room_left / days left, when there is room
+
+
+class ForecastDay(BaseModel):
+    """Cumulative spending by day of the month (CRC), for the month chart."""
+    day: int
+    actual: Optional[Decimal] = None  # None after today
+    projected: Decimal  # = actual through today, then the expected path
+    low: Decimal
+    high: Decimal
+    typical: Optional[Decimal] = None  # the usual month's path
+    last_month: Optional[Decimal] = None
+
+
+class ForecastUpcoming(BaseModel):
+    """Known money going out soon."""
+    date: date
+    kind: str  # "cuota" | "subscription" | "recurring" | "card_payment"
+    name: str
+    amount: Decimal  # CRC
+    detail: Optional[str] = None  # e.g. "4/12" for a cuota
+    minimum: Optional[Decimal] = None  # card_payment: minimum still due
+    late: bool = False  # recurring: its usual day passed and it hasn't shown up yet
+
+
+class ForecastOutlookMonth(BaseModel):
+    month: str  # "YYYY-MM"
+    income: Decimal
+    typical_spend: Decimal  # usual month, without cuotas
+    cuotas: Decimal  # Tasa Cero cuotas scheduled that month
+    debt: Decimal  # card debt payments beyond new spending (payoff plans)
+    left: Decimal
+    cuotas_ending: List[str] = []  # plans whose last cuota is that month
+
+
+class ForecastAccuracy(BaseModel):
+    """What the forecast said on the same day last month vs how it ended."""
+    month: str
+    day: int
+    said: Decimal
+    low: Decimal
+    high: Decimal
+    actual: Decimal
+    error_pct: Decimal  # (said - actual) / actual * 100
 
 
 class MonthForecast(BaseModel):
     """Where the current month is headed at the current pace."""
     month: str  # "YYYY-MM"
+    today: date
     days_elapsed: int
     days_in_month: int
     history_months: int  # full past months used for typical spending
     history_start: Optional[str] = None  # "YYYY-MM" of the first history month
     pace_weight: Decimal  # 0..1 for blended categories - days elapsed / days in month
     income_base: Decimal
+    income_received: Decimal = Decimal(0)
+    income_expected: Decimal = Decimal(0)
     total_debt: Decimal
     spent_so_far: Decimal
     projected_spend: Decimal
+    projected_low: Decimal
+    projected_high: Decimal
     projected_left: Decimal  # income_base - projected_spend - total_debt
+    left_low: Decimal  # projected_left if spending lands at projected_high
+    left_high: Decimal
+    scheduled_total: Decimal  # Tasa Cero cuotas still to come this month
+    planned_rest: Decimal  # still expected in planned categories (bills, big buys)
+    everyday_rest: Decimal  # still expected in everyday categories at the usual pace
+    one_off_total: Decimal
+    safe_to_spend: Decimal  # what everyday spending can use without ending the month short
+    safe_per_day: Optional[Decimal] = None
+    everyday_per_day_so_far: Decimal
+    everyday_per_day_expected: Optional[Decimal] = None
+    typical_total: Optional[Decimal] = None  # a usual month's total spending
+    last_month_total: Optional[Decimal] = None
     lines: List[ForecastLine]
+    daily: List[ForecastDay] = []
+    upcoming: List[ForecastUpcoming] = []
+    outlook: List[ForecastOutlookMonth] = []
+    accuracy: Optional[ForecastAccuracy] = None
 
 
 # ============================================================================
@@ -709,6 +819,21 @@ class StatementFinancingLineResponse(BaseModel):
     installments_total: Optional[int] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class DebitAccountImport(BaseModel):
+    """What uploading a debit / savings account statement did to one of its accounts."""
+    bank: str
+    account_last4: str
+    currency: str
+    period: str
+    card_name: Optional[str] = None
+    added: int = 0
+    already_had: int = 0
+    skipped_payments: int = 0
+    credits: int = 0
+    status: str
+    warnings: List[str] = []
 
 
 class StatementResponse(BaseModel):
@@ -760,6 +885,12 @@ class StatementResponse(BaseModel):
 # Cost of debt (from imported statements)
 # ============================================================================
 
+
+class StatementUploadResponse(BaseModel):
+    statements: List[StatementResponse] = []          # credit card statements read from the file
+    debit_accounts: List[DebitAccountImport] = []     # or the accounts of a debit statement
+    transactions_added: int = 0
+
 class CostOfDebtMonth(BaseModel):
     period: str  # "2026-09"
     interest_crc: Decimal
@@ -768,10 +899,25 @@ class CostOfDebtMonth(BaseModel):
 
 class CostOfDebtCard(BaseModel):
     name: str
-    debt_crc: Decimal  # CRC-equivalent
-    interest_crc: Decimal
+    card_id: int = 0
+    debt_crc: Decimal  # CRC-equivalent of what is owed now
+    interest_crc: Decimal  # charged on the latest statement
     apr_crc: Optional[Decimal] = None
     apr_usd: Optional[Decimal] = None
+    status: str = "unpaid"  # as in CardPosition
+    cash_due_date: Optional[date] = None
+    unpaid_crc: Decimal = Decimal(0)  # statement pay-in-full amount still unpaid
+    unpaid_usd: Decimal = Decimal(0)
+    interest_now_crc: Decimal = Decimal(0)  # a month of interest on that unpaid part
+    insurance_crc: Decimal = Decimal(0)  # monthly, from card_terms.toml (else the statement)
+    terms_verified_on: Optional[date] = None  # card_terms.toml last_verified
+    terms_source: Optional[str] = None
+    installment_fee_pct: Optional[Decimal] = None
+    installment_months: Optional[int] = None
+    # What the next statement would cost per month if it isn't paid in full.
+    next_balance_crc: Decimal = Decimal(0)
+    next_balance_usd: Decimal = Decimal(0)
+    interest_if_not_paid_crc: Decimal = Decimal(0)
 
 
 class CostOfDebt(BaseModel):
@@ -794,7 +940,10 @@ class CostOfDebt(BaseModel):
     apr_usd: Optional[Decimal] = None
     monthly_income_crc: Optional[Decimal] = None
     cost_share_of_income: Optional[Decimal] = None
-    projected_interest_crc: Optional[Decimal] = None  # a month of interest at what is owed now (APR / 12)
+    projected_interest_crc: Optional[Decimal] = None  # a month of interest on statement amounts still unpaid (APR / 12)
+    forward_cost_crc: Optional[Decimal] = None        # projected interest + insurance ahead
+    insurance_ahead_crc: Optional[Decimal] = None     # monthly insurance per card_terms.toml
+    interest_at_risk_crc: Optional[Decimal] = None    # a month of interest if the next statements aren't paid in full
     statement_debt_crc: Optional[Decimal] = None   # total at the statement cut, before payments since
     paid_since_crc: Optional[Decimal] = None       # payments logged since the statements were cut
     future_installments_crc: Optional[Decimal] = None  # 0% installments not yet billed
@@ -872,3 +1021,79 @@ class CardPosition(BaseModel):
     remaining_min_usd: Decimal
     remaining_cash_crc: Decimal
     remaining_cash_usd: Decimal
+
+
+# ============================================================================
+# Insights (Analytics: spending habits, all amounts CRC-equivalent)
+# ============================================================================
+
+class InsightWeekday(BaseModel):
+    weekday: int  # 0 = Monday
+    total: Decimal
+    count: int
+    average: Decimal  # per occurrence of that weekday in the range
+
+
+class InsightCategory(BaseModel):
+    category_id: Optional[int] = None
+    name: str
+    color: Optional[str] = None
+    icon: Optional[str] = None
+    amount: Decimal
+    previous_amount: Decimal
+    count: int
+
+
+class InsightMerchant(BaseModel):
+    name: str
+    visits: int
+    total: Decimal
+    average: Decimal
+    per_month: Decimal
+
+
+class InsightRecurring(BaseModel):
+    name: str
+    months: int
+    monthly: Decimal
+    yearly: Decimal
+    last_date: date
+
+
+class InsightPurchase(BaseModel):
+    name: str
+    date: date
+    amount: Decimal
+
+
+class InsightMonth(BaseModel):
+    month: str  # "YYYY-MM"
+    spent: Decimal
+    income: Decimal
+    income_estimated: bool = False  # no income logged: expected monthly income used
+
+
+class Insights(BaseModel):
+    start_date: date
+    end_date: date
+    days: int
+    usd_to_crc_rate: Decimal
+    total: Decimal
+    previous_total: Decimal
+    previous_start: date
+    previous_end: date
+    count: int
+    average_ticket: Decimal
+    daily_average: Decimal
+    weekend_share: Decimal  # 0..1
+    income: Decimal
+    expected_monthly_income: Decimal
+    weekdays: List[InsightWeekday]
+    categories: List[InsightCategory]
+    frequent: List[InsightMerchant]
+    small_count: int
+    small_total: Decimal
+    small_threshold: Decimal
+    largest: List[InsightPurchase]
+    recurring: List[InsightRecurring]
+    months: List[InsightMonth]

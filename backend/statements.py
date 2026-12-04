@@ -1,12 +1,16 @@
 """Save parsed statements to the database (upload and re-parse)."""
 import json
-from datetime import date
+import logging
+import re
+from datetime import date, timedelta
 from decimal import Decimal
-from typing import List
+from typing import List, Optional
 
 from sqlalchemy.orm import Session
 
-from . import models, statement_parser as sp
+from . import card_terms, crud, models, statement_parser as sp
+
+logger = logging.getLogger(__name__)
 
 # amounts key in the parser -> column prefix on Statement
 _AMOUNT_COLUMNS = {
@@ -28,6 +32,25 @@ def find_card(db: Session, parsed: sp.ParsedStatement):
         if card.last_four in parsed.card_last4s:
             return card
     return cards[0] if cards else None
+
+
+def ensure_card(db: Session, parsed: sp.ParsedStatement) -> models.Card:
+    """The card for this statement, created from the statement's own details
+    (bank, brand, limit, cut-off and due day) when the app doesn't have it yet."""
+    card = find_card(db, parsed)
+    if card is None:
+        card = models.Card(
+            name=f"{parsed.bank} {parsed.brand}".strip(),
+            last_four=(parsed.card_last4s or [parsed.account_last4])[0],
+            card_type="credit", bank=parsed.bank,
+            credit_limit_usd=parsed.credit_limit if parsed.limit_currency == "USD" else None,
+            credit_limit_crc=parsed.credit_limit if parsed.limit_currency == "CRC" else None,
+            cutoff_day=parsed.cut_date.day if parsed.cut_date else None,
+            payment_due_day=parsed.cash_due_date.day if parsed.cash_due_date else None,
+        )
+        db.add(card)
+        db.flush()
+    return card
 
 
 def store(db: Session, parsed: sp.ParsedStatement, raw_text: str) -> models.Statement:
@@ -63,6 +86,10 @@ def store(db: Session, parsed: sp.ParsedStatement, raw_text: str) -> models.Stat
             if value is not None and key == "payments_total":
                 value = abs(value)
             setattr(row, f"{prefix}_{cur.lower()}", value)
+    # Rates and insurance go to the card terms file too, stamped as verified today.
+    terms_problem = card_terms.record_statement(row, card.name if card else None)
+    if terms_problem:
+        warnings.append(terms_problem)
     row.status = "needs_review" if warnings else "ok"
     row.warnings_json = json.dumps(warnings)
     row.parser_version = sp.PARSER_VERSION
@@ -79,11 +106,171 @@ def store(db: Session, parsed: sp.ParsedStatement, raw_text: str) -> models.Stat
     return row
 
 
-def import_pdf(db: Session, pdf_bytes: bytes) -> List[models.Statement]:
-    raw_text, parsed = sp.parse_pdf(pdf_bytes)
-    rows = [store(db, p, raw_text) for p in parsed]
+def import_movements(db: Session, parsed: sp.ParsedStatement, card: Optional[models.Card]) -> int:
+    """Save the statement's purchase/payment lines as transactions (for people who
+    don't use the Gmail sync). Idempotent: each line gets a stable key made of the
+    statement and the line's position, so re-importing a PDF adds nothing twice.
+    Returns how many were new."""
+    added = 0
+    for n, mv in enumerate(parsed.movements, start=1):
+        # gmail_message_id is the table's unique "where did this come from" key.
+        key = f"statement:{parsed.bank}:{parsed.account_last4}:{parsed.period}:{n}"
+        if db.query(models.Transaction.id).filter(models.Transaction.gmail_message_id == key).first():
+            continue
+        category_id = (crud.match_category_rule(db, mv.merchant) or (card.default_category_id if card else None)
+                       if mv.kind == "purchase" else None)
+        db.add(models.Transaction(
+            date=mv.date, amount=mv.amount, currency=mv.currency, commerce_name=mv.merchant,
+            transaction_type=mv.kind, card_id=card.id if card else None, category_id=category_id,
+            gmail_message_id=key, description=f"Imported from {parsed.bank} statement {parsed.period}",
+        ))
+        added += 1
     db.commit()
-    return rows
+    return added
+
+
+def import_pdf_with_transactions(db: Session, pdf_bytes: bytes):
+    """import_pdf, plus the statement's purchases and payments as transactions.
+    Creates the card from the statement if the app has none for it yet."""
+    raw_text, parsed = sp.parse_pdf(pdf_bytes)
+    rows, added = [], 0
+    try:
+        for p in parsed:
+            ensure_card(db, p)
+            row = store(db, p, raw_text)
+            db.flush()
+            added += import_movements(db, p, row.card)
+            rows.append(row)
+        db.commit()
+    except Exception:
+        # All or nothing: no card, statement or transaction from a half-read file.
+        db.rollback()
+        logger.exception("Saving an imported statement failed")
+        raise sp.StatementError("We couldn't read this statement into the app. Nothing was saved.")
+    return rows, added
+
+
+# ---------------------------------------------------------------------------
+# Debit / savings account statements
+# ---------------------------------------------------------------------------
+
+# Money out that isn't spending: paying a credit card (already counted on the card itself).
+_CARD_PAYMENT = re.compile(r"^PAGO \d{4,6}\*+\d{4}\b|PAGO[_ ]DE[_ ]TARJETA", re.I)
+_OWN_TRANSFER = re.compile(r"^TEF A\s*:\s*(\d{6,})")
+# The bank posts a purchase a day or two after the alert email that Gmail sync saw.
+_SAME_PURCHASE_DAYS = 2
+
+
+def debit_card(db: Session, acct: sp.DebitAccountStatement, create: bool) -> Optional[models.Card]:
+    """The app's card for a bank account: the one whose last 4 digits are the account's,
+    otherwise (if create) a new debit card named after the account."""
+    card = db.query(models.Card).filter(models.Card.last_four == acct.account_last4).first()
+    if card is None and create:
+        card = models.Card(
+            name=f"{acct.bank} {acct.brand or 'Débito'} ••{acct.account_last4}".replace("  ", " "),
+            last_four=acct.account_last4, card_type="debit", bank=acct.bank,
+            supports_crc=acct.currency == "CRC", supports_usd=acct.currency == "USD",
+        )
+        db.add(card)
+        db.flush()
+    return card
+
+
+def import_debit_accounts(db: Session, accounts: List[sp.DebitAccountStatement]) -> List[dict]:
+    """Save each account's spending as transactions. Per account, returns a summary.
+
+    Imported: purchases, SINPE Móvil sent, ATM withdrawals, transfers to other people.
+    Skipped: money in (salary, transfers received), credit card payments (counted on the
+    card), transfers between the person's own accounts in the same statement, and lines
+    the app already has - the same amount and currency within a couple of days, usually
+    from the Gmail sync. An account that doesn't add up imports nothing.
+    Idempotent: every line gets a stable key, so re-uploading adds nothing twice."""
+    own_accounts = {re.sub(r"\D", "", a.iban) for a in accounts}
+    results = []
+    for acct in accounts:
+        summary = {
+            "bank": acct.bank, "account_last4": acct.account_last4, "currency": acct.currency,
+            "period": acct.period, "card_name": None, "added": 0, "already_had": 0,
+            "skipped_payments": 0, "credits": sum(mv.is_credit for mv in acct.movements),
+            "status": acct.status, "warnings": list(acct.warnings),
+        }
+        results.append(summary)
+        if acct.warnings or not acct.movements:
+            continue
+
+        spending = []
+        for n, mv in enumerate(acct.movements, start=1):
+            if mv.is_credit:
+                continue
+            own = _OWN_TRANSFER.match(mv.description)
+            if _CARD_PAYMENT.search(mv.description) or (own and any(own.group(1) in a for a in own_accounts)):
+                summary["skipped_payments"] += 1
+                continue
+            spending.append((n, mv))
+        if not spending:
+            continue
+
+        prefix = f"statement:debit:{acct.bank}:{acct.account_last4}:{acct.period}:"
+        lo = min(mv.date for _, mv in spending) - timedelta(days=_SAME_PURCHASE_DAYS)
+        hi = max(mv.date for _, mv in spending) + timedelta(days=_SAME_PURCHASE_DAYS)
+        existing = (db.query(models.Transaction)
+                    .filter(models.Transaction.date.between(lo, hi),
+                            models.Transaction.currency == acct.currency,
+                            models.Transaction.transaction_type == "purchase")
+                    .all())
+        already_keys = {t.gmail_message_id for t in existing if (t.gmail_message_id or "").startswith(prefix)}
+        # Transactions from elsewhere (Gmail, typed by hand); each one can stand in for one line only.
+        # Lines of other imported statements (credit cards) are never the same purchase.
+        others = [t for t in existing if not (t.gmail_message_id or "").startswith("statement:")]
+
+        card = None
+        for n, mv in spending:
+            key = f"{prefix}{n}"
+            if key in already_keys:
+                summary["already_had"] += 1
+                continue
+            twin = next((t for t in others if Decimal(str(t.amount)) == mv.amount
+                         and abs((t.date - mv.date).days) <= _SAME_PURCHASE_DAYS), None)
+            if twin is not None:
+                others.remove(twin)
+                summary["already_had"] += 1
+                continue
+            card = card or debit_card(db, acct, create=True)
+            db.add(models.Transaction(
+                date=mv.date, amount=mv.amount, currency=acct.currency, commerce_name=mv.description,
+                transaction_type="purchase", card_id=card.id,
+                category_id=crud.match_category_rule(db, mv.description) or card.default_category_id,
+                gmail_message_id=key, description=f"Imported from {acct.bank} account statement {acct.period}",
+            ))
+            summary["added"] += 1
+        found = card or debit_card(db, acct, create=False)
+        summary["card_name"] = found.name if found else None
+    return results
+
+
+def import_any(db: Session, pdf_bytes: bytes):
+    """Upload path for any statement PDF: a credit card statement (stored, plus its
+    movements for banks that print them) or a debit / savings account statement (its
+    spending as transactions). Returns (statement rows, debit account summaries, new
+    transactions). All or nothing."""
+    text = sp.extract_text(pdf_bytes)
+    if not sp.looks_like_debit_account(text):
+        rows, added = import_pdf_with_transactions(db, pdf_bytes)
+        return rows, [], added
+    accounts = sp.parse_debit_pdf(pdf_bytes)
+    try:
+        results = import_debit_accounts(db, accounts)
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Saving an imported account statement failed")
+        raise sp.StatementError("We couldn't read this statement into the app. Nothing was saved.")
+    return [], results, sum(r["added"] for r in results)
+
+
+def import_pdf(db: Session, pdf_bytes: bytes) -> List[models.Statement]:
+    """Upload path: the statement, plus its purchases/payments as transactions."""
+    return import_pdf_with_transactions(db, pdf_bytes)[0]
 
 
 def reparse_all(db: Session) -> List[models.Statement]:

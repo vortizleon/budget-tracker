@@ -177,7 +177,9 @@ class TransactionSyncer:
         # Find or create category (an explicit hint, e.g. the recurring rent
         # transfer, overrides the default "Uncategorized" bucket)
         suggested_category = parsed_data.get('suggested_category')
-        if suggested_category:
+        if parsed_data['transaction_type'] != 'purchase':
+            category_id = None  # card payments / redemptions aren't spending
+        elif suggested_category:
             category_id = self.find_category_by_name(suggested_category)
         else:
             category_id = self.find_or_create_category(parsed_data.get('commerce_name'))
@@ -372,12 +374,12 @@ class TransactionSyncer:
         total_transactions = self.db.query(func.count(Transaction.id)).scalar()
         total_amount_crc = self.db.query(func.sum(Transaction.amount)).filter(
             Transaction.currency == 'CRC',
-            Transaction.transaction_type == 'purchase'
+            Transaction.transaction_type == 'purchase', Transaction.excluded == False
         ).scalar() or 0
 
         total_amount_usd = self.db.query(func.sum(Transaction.amount)).filter(
             Transaction.currency == 'USD',
-            Transaction.transaction_type == 'purchase'
+            Transaction.transaction_type == 'purchase', Transaction.excluded == False
         ).scalar() or 0
 
         total_cards = self.db.query(func.count(Card.id)).scalar()

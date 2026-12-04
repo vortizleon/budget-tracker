@@ -124,36 +124,40 @@
 /* Card Actions (Edit, Delete) */
 .card-actions {
     position: absolute;
-    top: var(--spacing-sm);
-    right: var(--spacing-sm);
+    top: 14px;
+    right: 14px;
+    z-index: 2;
     display: flex;
-    gap: var(--spacing-sm);
+    gap: 4px;
+    padding: 4px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.32);
+    backdrop-filter: blur(6px);
     opacity: 0;
     transition: opacity 0.2s ease;
 }
 
-.credit-card:hover .card-actions {
-    opacity: 1;
-}
+/* On hover (or keyboard focus) the actions take the bank label's place instead of covering it. */
+.credit-card:hover .card-actions,
+.credit-card:focus-within .card-actions { opacity: 1; }
+.credit-card .card-bank { transition: opacity 0.2s ease; }
+.credit-card:hover .card-bank,
+.credit-card:focus-within .card-bank { opacity: 0; }
 
 .card-action-btn {
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
     border: none;
-    background: rgba(255, 255, 255, 0.25);
-    color: white;
+    border-radius: 50%;
+    background: transparent;
+    color: #fff;
     cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 14px;
-    transition: var(--transition);
 }
 
-.card-action-btn:hover {
-    background: rgba(255, 255, 255, 0.4);
-}
+.card-action-btn:hover,
+.card-action-btn:focus-visible { background: rgba(255, 255, 255, 0.2); outline: none; }
 
 /* Add Card Button (Special Card) */
 .add-card {
@@ -257,3 +261,363 @@
     margin-top: var(--spacing-sm, 8px);
     font-weight: 500;
 }
+
+/* ===================================================================
+   Debt view: one pattern for every section - title outside, content in
+   a plain panel. Neutral palette; colour only for state (overdue / paid)
+   and the active control.
+   =================================================================== */
+#view-debt { max-width: 1080px; }
+
+.dsec { margin-bottom: 40px; }
+.dsec[hidden] { display: none; }
+
+.dsec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 32px;
+    margin-bottom: 12px;
+}
+
+.dsec-head h3 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.dsec-actions { display: flex; align-items: center; gap: 16px; }
+
+.dpanel {
+    padding: 24px;
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    background: var(--bg-primary);
+}
+
+.dlead { margin: 0 0 16px; }
+.dmuted { color: var(--text-secondary); font-size: 13px; }
+.dok { color: var(--success); }
+.dwarn { color: #B45309; }
+.dbad { color: var(--danger); }
+:root[data-theme="dark"] .dwarn { color: var(--warning); }
+
+.link-btn {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--primary);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.link-btn:hover { text-decoration: underline; }
+.link-plain { color: var(--text-primary); font-weight: 400; }
+
+/* Stats: label, value, hint - separated by hairlines, no boxes */
+.dsummary,
+.dstats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+
+.dsummary { padding: 24px 0; }
+
+.dstat { padding: 0 24px; }
+.dstat + .dstat { border-left: 1px solid var(--border-color); }
+.dstats .dstat:first-child { padding-left: 0; }
+
+.dstat-label { font-size: 13px; color: var(--text-secondary); }
+
+.dstat-value {
+    margin-top: 6px;
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+}
+
+.dstat-text { font-size: 16px; }
+.dstat-hint { margin-top: 4px; font-size: 13px; color: var(--text-secondary); }
+.dstat.is-dim { opacity: 0.4; }
+
+.dstack { display: inline-flex; flex-direction: column; }
+
+/* Card list: rows separated by hairlines inside one panel */
+.dlist { padding: 0; }
+
+.drow + .drow { border-top: 1px solid var(--border-color); }
+
+.drow > summary {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    padding: 20px 24px;
+    list-style: none;
+    cursor: pointer;
+}
+
+.drow > summary::-webkit-details-marker { display: none; }
+.drow > summary:hover { background: var(--bg-secondary); }
+.drow:first-child > summary { border-radius: 12px 12px 0 0; }
+.drow:last-child:not([open]) > summary { border-radius: 0 0 12px 12px; }
+.drow > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+
+.drow-title { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
+.drow-title strong { font-weight: 600; }
+.drow-sub { font-size: 13px; color: var(--text-secondary); }
+
+.drow-amount {
+    text-align: right;
+    font-size: 15px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.drow-amount .dstack { align-items: flex-end; }
+
+.dchev {
+    width: 8px;
+    height: 8px;
+    flex-shrink: 0;
+    border-right: 1.5px solid var(--text-tertiary);
+    border-bottom: 1.5px solid var(--text-tertiary);
+    transform: rotate(45deg) translateY(-2px);
+    transition: transform 0.2s ease;
+}
+
+.drow[open] .dchev { transform: rotate(-135deg); }
+
+.drow-body { padding: 0 24px 24px; }
+
+.drow-actions { display: flex; gap: 24px; margin-top: 20px; }
+
+/* Tables */
+.dtable { width: 100%; border-collapse: collapse; font-size: 14px; }
+
+.dtable th {
+    padding: 8px 0;
+    font-size: 13px;
+    font-weight: 500;
+    text-align: right;
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--border-color);
+}
+
+.dtable td {
+    padding: 10px 0;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.dtable th + th,
+.dtable td + td { padding-left: 16px; }
+.dtable th:first-child,
+.dtable td:first-child { text-align: left; }
+.dtable tbody tr:last-child td { border-bottom: none; }
+.dtable tr.strong td { font-weight: 600; }
+.dtable td.is-dim { opacity: 0.35; }
+
+/* Plan inside an expanded card */
+.dplan {
+    margin-top: 20px;
+    padding: 20px;
+    border-radius: 10px;
+    background: var(--bg-secondary);
+}
+
+.dplan-empty { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+
+.dplan-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 12px;
+}
+
+.dplan-title { font-weight: 600; margin-bottom: 2px; }
+.dplan .budget-debt-row { margin: 6px 0; font-size: 14px; line-height: 1.5; }
+.dplan .switch-inline {
+    margin-top: 16px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border-color);
+}
+
+/* Toggle switch */
+.switch-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    margin: 4px 0 16px;
+    cursor: pointer;
+}
+
+.switch-row input { position: absolute; opacity: 0; pointer-events: none; }
+
+.switch {
+    position: relative;
+    flex-shrink: 0;
+    width: 36px;
+    height: 20px;
+    border-radius: 999px;
+    background: var(--border-color);
+    transition: background 0.2s ease;
+}
+
+.switch::after {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+    transition: transform 0.2s ease;
+}
+
+.switch-row input:checked + .switch { background: var(--primary); }
+.switch-row input:checked + .switch::after { transform: translateX(16px); }
+.switch-row input:focus-visible + .switch { outline: 2px solid var(--primary); outline-offset: 2px; }
+.switch-row input:disabled + .switch { opacity: 0.4; }
+.switch-row:has(input:disabled) { cursor: not-allowed; }
+.switch-inline { align-items: center; margin-bottom: 0; font-size: 14px; }
+
+.input-locked { background: var(--bg-tertiary); color: var(--text-secondary); }
+
+/* Payments */
+.dform {
+    margin: -24px -24px 24px;
+    padding: 24px;
+    border-bottom: 1px solid var(--border-color);
+    background: var(--bg-secondary);
+    border-radius: 12px 12px 0 0;
+}
+
+.dform .payment-form { margin-bottom: 0; }
+
+.dtoolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 28px;
+}
+
+.dselect {
+    width: auto;
+    min-width: 160px;
+    height: 36px;
+    padding: 0 12px;
+    font-size: 14px;
+}
+
+#view-debt .dseg button { padding: 7px 16px; }
+
+#payments-summary .dstats { margin-bottom: 28px; }
+.dbycard { margin-bottom: 28px; }
+
+.dmonth + .dmonth { margin-top: 24px; }
+
+.dmonth-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 8px;
+    font-size: 13px;
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--border-color);
+}
+
+.dmonth-head { padding-right: 44px; }   /* line the month total up with the amounts (28px delete column + gap) */
+.dmonth-head span:first-child { font-weight: 600; color: var(--text-primary); }
+
+.dpay {
+    display: grid;
+    grid-template-columns: 110px 1fr auto 28px;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border-color);
+    font-size: 14px;
+}
+
+.dpay:last-child { border-bottom: none; }
+.dpay-date { color: var(--text-secondary); font-size: 13px; }
+.dpay-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dpay-amt { font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; }
+
+.dpay-del {
+    font-size: 12px;
+    color: var(--text-tertiary);
+    opacity: 0;
+    transition: opacity 0.15s ease;
+}
+
+.dpay:hover .dpay-del,
+.dpay-del:focus-visible { opacity: 1; }
+@media (hover: none) { .dpay-del { opacity: 1; } }
+
+.dempty { display: flex; flex-direction: column; gap: 6px; padding: 24px; }
+.dempty-line { padding: 24px 0; text-align: center; color: var(--text-secondary); }
+
+/* Cost of debt */
+.dcost-headline { margin: 0 0 4px; font-size: 18px; font-weight: 600; }
+.dcost .debt-tiles { margin: 24px 0; gap: 24px; }
+.dcost .debt-tile-value { font-size: 18px; margin-top: 4px; }
+.dcost .debt-advice { margin: 0 0 24px; line-height: 1.6; }
+.dcost .dtable { margin-bottom: 24px; }
+
+@media (max-width: 760px) {
+    .dpanel { padding: 20px 16px; }
+    .dsummary { grid-template-columns: 1fr 1fr; row-gap: 24px; padding: 20px 0; }
+    .dstat { padding: 0 16px; }
+    .dsummary .dstat:nth-child(3) { border-left: none; }
+    .dstats { grid-template-columns: 1fr; row-gap: 16px; }
+    .dstats .dstat { padding: 0; border-left: none; }
+    .drow > summary { padding: 16px; gap: 12px; }
+    .drow-body { padding: 0 16px 20px; }
+    .dform { margin: -20px -16px 20px; padding: 20px 16px; }
+    .dpay { grid-template-columns: 1fr auto 28px; }
+    .dpay-date { grid-column: 1 / -1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .switch, .switch::after, .dchev, .drow-body { transition: none; animation: none; }
+}
+
+.dcost-sub { margin: 0 0 28px; line-height: 1.5; }
+.dcost-stats { margin-bottom: 28px; }
+.dcost-stats .dstat:first-child { padding-left: 0; }
+.dcost-table { margin-bottom: 24px; }
+.dcost-table td { vertical-align: top; }
+
+/* Installments simulator */
+.dinline { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text-secondary); }
+.dnum { width: 72px; height: 36px; padding: 0 10px; font-size: 14px; }
+.dsim-list { margin-bottom: 28px; }
+.dsim-caption { padding-bottom: 8px; font-size: 13px; color: var(--text-secondary); border-bottom: 1px solid var(--border-color); }
+.dsim-item {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border-color);
+    font-size: 14px;
+    cursor: pointer;
+}
+.dsim-item:last-child { border-bottom: none; }
+.dsim-item input { width: 16px; height: 16px; accent-color: var(--primary); }
+.dsim-amt { font-variant-numeric: tabular-nums; }
+.dsim-hint { padding: 8px 0; }
+.dsim-table td { vertical-align: top; }
+.dsim-table td:first-child { max-width: 260px; }
+.dsim-notes { margin: 20px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.6; color: var(--text-secondary); }

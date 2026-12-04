@@ -6,6 +6,7 @@ under ~1 MB per file, with 3 old copies. print() output and tracebacks are
 captured into the same log.
 """
 import logging
+import os
 import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -13,7 +14,8 @@ from pathlib import Path
 import uvicorn
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-LOG_PATH = BASE_DIR / ".server.log"
+PROFILE = os.getenv("BUDGET_PROFILE", "").strip().lower()
+LOG_PATH = BASE_DIR / (f".server.{PROFILE}.log" if PROFILE else ".server.log")
 MAX_BYTES = 1_000_000
 BACKUPS = 3
 

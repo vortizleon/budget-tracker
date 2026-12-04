@@ -52,7 +52,8 @@ def build_snapshot(db: Session, include_transactions: bool = False, today: Optio
 
     # ---- income -------------------------------------------------------------------
     since = today - timedelta(days=185)
-    income_rows = (db.query(models.IncomeEntry).filter(models.IncomeEntry.date >= since)
+    income_rows = (db.query(models.IncomeEntry).filter(models.IncomeEntry.date >= since,
+                                                       models.IncomeEntry.pending == False)
                    .order_by(models.IncomeEntry.date).all())
     income = {
         "expected_monthly_income_crc": _n(settings.expected_monthly_income),
@@ -182,7 +183,7 @@ def build_snapshot(db: Session, include_transactions: bool = False, today: Optio
         notes.append("No bank statements imported, so interest, fees and exact balances are missing.")
     unassigned = (db.query(models.Transaction)
                   .filter(models.Transaction.card_id.is_(None), models.Transaction.date >= today - timedelta(days=60),
-                          models.Transaction.transaction_type == "purchase").count())
+                          models.Transaction.transaction_type == "purchase", models.Transaction.excluded == False).count())
     if unassigned:
         notes.append(f"{unassigned} purchase(s) in the last 60 days aren't linked to any card.")
     last = db.query(models.Transaction.date).filter(models.Transaction.gmail_message_id.isnot(None)) \

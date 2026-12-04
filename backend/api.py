@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Depends, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.templating import Jinja2Templates
 from starlette.requests import Request
 from sqlalchemy.orm import Session
@@ -16,7 +16,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from . import models, schemas, crud, analytics, budgets, payoff, forecast, gmail_client, statements, statement_parser, debt, export
+from . import models, schemas, crud, analytics, budgets, payoff, forecast, gmail_client, statements, statement_parser, debt, export, insights
 from .database import get_db, init_db
 from .sync import TransactionSyncer
 
@@ -35,6 +35,16 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+
+@app.exception_handler(Exception)
+async def unexpected_error(request, exc):
+    """A bug anywhere answers with a message the UI can show (it is still logged with
+    its traceback by the server), instead of a bare "Internal Server Error"."""
+    return JSONResponse(
+        {"detail": "Something went wrong on our side - nothing you did. The details are in the server log."},
+        status_code=500,
+    )
+
 # CORS: the frontend is served from this same server, so it needs no CORS at
 # all. Only allow local origins so a random website open in the browser can't
 # read or change your data through localhost.
@@ -44,6 +54,20 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# In a named profile (someone else's data, maybe shared over a tunnel) every route that
+# touches Gmail, its login files or the email sources is closed: the Gmail login in this
+# folder belongs to the owner.
+_GMAIL_ROUTES = ("/api/sync", "/api/settings/credentials", "/api/gmail",
+                 "/api/maintenance/reconnect-gmail", "/api/email-sources")
+
+
+@app.middleware("http")
+async def block_gmail_in_profiles(request: Request, call_next):
+    if gmail_client.GMAIL_DISABLED and request.url.path.startswith(_GMAIL_ROUTES):
+        return JSONResponse({"detail": "Gmail is disabled for this profile."}, status_code=403)
+    return await call_next(request)
+
 
 # Only one Gmail sync at a time: two at once race on the unique message id and
 # can open two login prompts.
@@ -62,7 +86,7 @@ templates = Jinja2Templates(directory=str(BASE_DIR / "frontend" / "templates"))
 # Each sidebar view has its own URL (/budgets, /analytics, ...) so reloading
 # or sharing a link keeps you on that view - they all serve the same page and
 # app.js picks the view from the path. Keep in sync with VIEWS in app.js.
-SPA_VIEWS = ["budgets", "transactions", "analytics", "forecast", "categories", "cards", "debt", "settings"]
+SPA_VIEWS = ["budgets", "transactions", "analytics", "forecast", "categories", "cards", "debt", "installments", "settings"]
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -99,14 +123,14 @@ def get_cards(
     card_responses = []
     for card in cards:
         # Calculate totals
-        spent_crc = sum(
+        spent_crc = sum((
             t.amount for t in card.transactions
-            if t.currency == "CRC" and t.transaction_type == "purchase"
-        )
-        spent_usd = sum(
+            if t.currency == "CRC" and t.transaction_type == "purchase" and not t.excluded
+        ), Decimal(0))
+        spent_usd = sum((
             t.amount for t in card.transactions
-            if t.currency == "USD" and t.transaction_type == "purchase"
-        )
+            if t.currency == "USD" and t.transaction_type == "purchase" and not t.excluded
+        ), Decimal(0))
 
         card_response = schemas.CardResponse.model_validate(card)
         card_response.total_spent_crc = spent_crc
@@ -581,6 +605,23 @@ def get_spending_by_card(
     return analytics.get_spending_by_card(db, start_date=start_date, end_date=end_date)
 
 
+@app.get("/api/analytics/insights", response_model=schemas.Insights)
+def get_insights(
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
+    small_threshold: Decimal = Query(insights.SMALL_PURCHASE_CRC, gt=0),
+    frequent_min_visits: int = Query(insights.FREQUENT_MIN_VISITS, ge=2, le=50),
+    recurring_min_months: int = Query(insights.RECURRING_MIN_MONTHS, ge=2, le=6),
+    recurring_max_variation: float = Query(insights.RECURRING_MAX_VARIATION, gt=0, le=1),
+    db: Session = Depends(get_db),
+):
+    """Spending habits for a range: weekday pattern, frequent places, small purchases,
+    recurring charges, category changes vs the previous period, income vs spending.
+    The thresholds behind "small", "frequent" and "recurring" are adjustable."""
+    return insights.get_insights(db, start_date, end_date, small_threshold,
+                                 frequent_min_visits, recurring_min_months, recurring_max_variation)
+
+
 @app.get("/api/analytics/cost-of-debt", response_model=schemas.CostOfDebt)
 def get_cost_of_debt(db: Session = Depends(get_db)):
     """What card debt costs per month (interest + insurance), from imported statements."""
@@ -607,7 +648,7 @@ def log_card_payment(payment: schemas.PaymentCreate, db: Session = Depends(get_d
 @app.get("/api/payments", response_model=List[schemas.PaymentResponse])
 def list_card_payments(card_id: Optional[int] = None, limit: int = 30, db: Session = Depends(get_db)):
     """Recent payments toward cards (hand-logged and from bank emails), newest first."""
-    return debt.list_payments(db, card_id=card_id, limit=min(limit, 200))
+    return debt.list_payments(db, card_id=card_id, limit=max(1, min(limit, 1000)))
 
 
 @app.delete("/api/payments/{payment_id}")
@@ -763,6 +804,13 @@ def update_budget_settings(update: schemas.BudgetSettingsUpdate, db: Session = D
     return budgets.update_settings(db, update)
 
 
+@app.get("/api/income", response_model=List[schemas.IncomeEntryResponse])
+def list_income(start_date: Optional[date] = None, end_date: Optional[date] = None,
+                db: Session = Depends(get_db)):
+    """Logged income (paychecks, bonuses...), newest first."""
+    return budgets.list_income(db, start_date, end_date)
+
+
 @app.post("/api/income", response_model=schemas.IncomeEntryResponse, status_code=201)
 def create_income(data: schemas.IncomeEntryCreate, db: Session = Depends(get_db)):
     """Log a received payment."""
@@ -770,6 +818,15 @@ def create_income(data: schemas.IncomeEntryCreate, db: Session = Depends(get_db)
         return budgets.create_income(db, data)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/income/{income_id}/received", response_model=schemas.IncomeEntryResponse)
+def receive_income(income_id: int, db: Session = Depends(get_db)):
+    """Money someone owed was paid back: it counts as income from today."""
+    entry = budgets.receive_income(db, income_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Income not found")
+    return entry
 
 
 @app.delete("/api/income/{income_id}", status_code=204)
@@ -947,7 +1004,8 @@ def recategorize_transactions(all: bool = False, db: Session = Depends(get_db)):
     unless `all=true`. Deliberately doesn't go through TransactionSyncer
     (which opens a Gmail connection on init) since this never touches Gmail."""
     recategorize_all = all
-    query = db.query(models.Transaction)
+    # Only spending gets a category - card payments and redemptions stay out of it.
+    query = db.query(models.Transaction).filter(models.Transaction.transaction_type == "purchase")
     if not recategorize_all:
         uncategorized = db.query(models.Category).filter(models.Category.name == "Uncategorized").first()
         if uncategorized:
@@ -1042,19 +1100,22 @@ def _statement_response(row: models.Statement) -> schemas.StatementResponse:
     return response
 
 
-@app.post("/api/statements/upload", response_model=List[schemas.StatementResponse])
+@app.post("/api/statements/upload", response_model=schemas.StatementUploadResponse)
 def upload_statement(file: UploadFile = File(...), db: Session = Depends(get_db)):
-    """Read a bank statement PDF and store one Statement per card account in it.
-    Re-uploading the same month updates it. A statement that doesn't add up (or
-    whose layout changed) is still saved but flagged needs_review with warnings."""
+    """Read a bank statement PDF. A credit card statement is stored (one Statement per
+    card account; re-uploading the same month updates it, and one that doesn't add up is
+    saved but flagged needs_review). A debit / savings account statement adds its spending
+    as transactions, skipping what the app already has."""
     data = file.file.read(MAX_STATEMENT_BYTES + 1)
     if len(data) > MAX_STATEMENT_BYTES:
         raise HTTPException(status_code=413, detail="That file is too large for a statement.")
     try:
-        rows = statements.import_pdf(db, data)
+        rows, debit_accounts, added = statements.import_any(db, data)
     except statement_parser.StatementError as e:
         raise HTTPException(status_code=422, detail=str(e))
-    return [_statement_response(r) for r in rows]
+    return schemas.StatementUploadResponse(
+        statements=[_statement_response(r) for r in rows],
+        debit_accounts=debit_accounts, transactions_added=added)
 
 
 @app.get("/api/statements", response_model=List[schemas.StatementResponse])

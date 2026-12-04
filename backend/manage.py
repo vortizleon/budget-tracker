@@ -2,17 +2,21 @@
 
 Subcommands:
   open (default)  Start the web server (if not already running) and open it in a browser.
-  demo            Same, but in a chrome-less window (no URL bar) - for presenting/screen-sharing.
+  demo [all]      Same, but in a chrome-less window (no URL bar) with the Debt section hidden - for
+                  presenting/screen-sharing. `demo all` hides nothing.
   restart         Restart the server - use this after backend (.py) code changes.
   sync            Sync transactions from all active Gmail email sources.
   recategorize    Re-apply categorization rules to existing transactions.
   report          Print a monthly spending summary (defaults to the current month).
   delete-all      Wipe all transactions (keeps cards/accounts/categories/sources).
   refresh-oauth   Force a fresh Gmail OAuth login (discards the stored token).
+  import-statement PDF  Import a statement PDF: credit card (figures plus purchases) or BAC debit account (its spending).
   update          Download the latest version from GitHub (keeps your data) - runs Actualizar.command.
 """
 import argparse
+import json
 import calendar
+import os
 import socket
 import subprocess
 import sys
@@ -21,17 +25,36 @@ import webbrowser
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+import zlib
+
 from sqlalchemy import func
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
+
+
+def _select_profile():
+    """`finance-app --profile NAME <command>` works on a separate database
+    (profiles/NAME.db). Must run before backend.database is imported."""
+    if "--profile" in sys.argv:
+        i = sys.argv.index("--profile")
+        if i + 1 >= len(sys.argv):
+            raise SystemExit("--profile needs a name, e.g. --profile friend")
+        os.environ["BUDGET_PROFILE"] = sys.argv[i + 1]
+        del sys.argv[i:i + 2]
+
+
+_select_profile()
+PROFILE = os.getenv("BUDGET_PROFILE", "").strip().lower()
 
 from backend.database import SessionLocal, init_db
 from backend.models import Transaction, Category
 from backend.sync import TransactionSyncer
 from backend import analytics
 
-PORT = 8000
+# The default profile keeps 8000; every named profile gets its own stable port so
+# both can run side by side.
+PORT = 8100 + zlib.crc32(PROFILE.encode()) % 100 if PROFILE else 8000
 
 
 def port_in_use():
@@ -41,7 +64,7 @@ def port_in_use():
 
 def start_server():
     print(f"Starting server on port {PORT}...")
-    log_path = BASE_DIR / ".server.log"
+    log_path = BASE_DIR / (f".server.{PROFILE}.log" if PROFILE else ".server.log")
     # backend.serve writes the (rotating) log itself, so no stdout redirect.
     subprocess.Popen(
         [str(BASE_DIR / "venv" / "bin" / "python"), "-m", "backend.serve", "127.0.0.1", str(PORT)],
@@ -49,6 +72,7 @@ def start_server():
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
+        env=os.environ,
     )
     for _ in range(30):
         if port_in_use():
@@ -89,14 +113,15 @@ def cmd_open(args):
 def cmd_demo(args):
     """Open in Chrome's --app mode: no address bar, tabs, or toolbar - just
     the app in its own window, titled by the page's <title> instead of
-    showing the URL. Good for screen-sharing/presenting."""
+    showing the URL. Good for screen-sharing/presenting. By default the Debt
+    section is hidden (`demo all` shows everything)."""
     if not port_in_use():
         if not start_server():
             return
     else:
         print("Server already running.")
 
-    url = f"http://localhost:{PORT}"
+    url = f"http://localhost:{PORT}/" + ("" if args.scope == "all" else "?demo=nodebt")
     chrome_path = "/Applications/Google Chrome.app"
     if not Path(chrome_path).exists():
         print(f"✗ {chrome_path} not found - falling back to a normal browser tab.")
@@ -122,7 +147,13 @@ def cmd_restart(args):
         print("Note: hard-refresh the browser tab (Cmd+Shift+R) to pick up frontend changes too.")
 
 
+def _refuse_in_profile():
+    if PROFILE:
+        raise SystemExit("✗ Gmail isn't available in a profile - it would use the owner's Gmail login.")
+
+
 def cmd_sync(args):
+    _refuse_in_profile()
     init_db()
     db = SessionLocal()
     try:
@@ -155,7 +186,8 @@ def cmd_recategorize(args):
     db = SessionLocal()
     try:
         syncer = TransactionSyncer(db)
-        query = db.query(Transaction)
+        # Only spending gets a category - card payments and redemptions stay out of it.
+        query = db.query(Transaction).filter(Transaction.transaction_type == 'purchase')
         if not args.all:
             uncategorized = db.query(Category).filter(Category.name == "Uncategorized").first()
             if uncategorized:
@@ -203,11 +235,11 @@ def cmd_report(args):
         for currency, symbol in (("CRC", "₡"), ("USD", "$")):
             total = db.query(func.sum(Transaction.amount)).filter(
                 Transaction.date >= start, Transaction.date <= end,
-                Transaction.currency == currency, Transaction.transaction_type == 'purchase'
+                Transaction.currency == currency, Transaction.transaction_type == 'purchase', Transaction.excluded == False
             ).scalar() or 0
             prev_total = db.query(func.sum(Transaction.amount)).filter(
                 Transaction.date >= prev_start, Transaction.date <= prev_end,
-                Transaction.currency == currency, Transaction.transaction_type == 'purchase'
+                Transaction.currency == currency, Transaction.transaction_type == 'purchase', Transaction.excluded == False
             ).scalar() or 0
 
             if not total and not prev_total:
@@ -271,6 +303,7 @@ def cmd_delete_all(args):
 
 
 def cmd_refresh_oauth(args):
+    _refuse_in_profile()
     token_path = BASE_DIR / "token.json"
     if token_path.exists():
         token_path.unlink()
@@ -282,6 +315,32 @@ def cmd_refresh_oauth(args):
     from backend.gmail_client import GmailClient
     GmailClient()
     print("✓ Gmail re-authenticated.")
+
+
+def cmd_import_statement(args):
+    from backend import statements, statement_parser
+    init_db()
+    db = SessionLocal()
+    try:
+        if db.query(Category).count() == 0:   # brand-new profile: start with the default categories
+            from backend.init_db import create_default_categories
+            create_default_categories(db)
+        try:
+            rows, debit_accounts, added = statements.import_any(db, args.pdf.expanduser().read_bytes())
+        except statement_parser.StatementError as e:
+            raise SystemExit(f"✗ {e}")
+        for row in rows:
+            print(f"✓ {row.bank} ••••{row.account_last4} {row.period}: status {row.status}")
+            for w in json.loads(row.warnings_json or "[]"):
+                print(f"  ⚠ {w}")
+        for acct in debit_accounts:
+            print(f"✓ {acct['bank']} account ••••{acct['account_last4']} {acct['period']}: {acct['added']} new, "
+                  f"{acct['already_had']} already in the app, {acct['skipped_payments']} card payments/own transfers skipped")
+            for w in acct["warnings"]:
+                print(f"  ⚠ {w}")
+        print(f"✓ {added} new transaction(s) imported.")
+    finally:
+        db.close()
 
 
 def cmd_update(args):
@@ -296,7 +355,8 @@ def main():
     open_parser = subparsers.add_parser("open", help="Start the server (if needed) and open it in a browser")
     open_parser.set_defaults(func=cmd_open)
 
-    demo_parser = subparsers.add_parser("demo", help="Open in a chrome-less window (no URL bar) for presenting/screen-sharing")
+    demo_parser = subparsers.add_parser("demo", help="Chrome-less window for presenting, Debt section hidden (use `demo all` to show everything)")
+    demo_parser.add_argument("scope", nargs="?", choices=["all"], help="'all' shows everything; by default the Debt section is hidden")
     demo_parser.set_defaults(func=cmd_demo)
 
     restart_parser = subparsers.add_parser("restart", help="Restart the server to pick up backend code changes")
@@ -322,6 +382,10 @@ def main():
 
     oauth_parser = subparsers.add_parser("refresh-oauth", help="Force a fresh Gmail OAuth login")
     oauth_parser.set_defaults(func=cmd_refresh_oauth)
+
+    import_parser = subparsers.add_parser("import-statement", help="Import a statement PDF (statement + its purchases/payments)")
+    import_parser.add_argument("pdf", type=Path)
+    import_parser.set_defaults(func=cmd_import_statement)
 
     update_parser = subparsers.add_parser("update", help="Download the latest version (keeps your data)")
     update_parser.set_defaults(func=cmd_update)
