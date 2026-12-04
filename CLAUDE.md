@@ -34,6 +34,13 @@ venv/bin/python -m pytest tests -q          # fresh database per test, never tou
 venv/bin/python -m uvicorn backend.api:app --port 8000
 ```
 
+## Web version (`web/`)
+`web/build.py` builds a static site (GitHub Pages, `.github/workflows/pages.yml`) that runs `backend/` unchanged in the
+browser on Pyodide; `frontend/static/js/webapp.js` routes `/api/...` to `web/worker.js`. Keep backend code
+Pyodide-safe: no threads or subprocesses in request paths, pure-Python or Pyodide-bundled dependencies (a new
+requirement goes in the build's packages or `SKIP`; `tests/test_web_build.py` checks), and Gmail-only UI marked
+`data-needs-gmail`. Absolute URLs in JS go through `APP_BASE` (the site lives in a subfolder).
+
 ## Conventions
 - UI text: the English source string is the translation key. Wrap text built in JS with `_t('...')` (`_tp` plurals,
   `_tc` default category names) and add the Spanish to `frontend/static/js/locales/es.js`; `tests/test_i18n.py` fails

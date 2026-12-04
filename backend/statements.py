@@ -111,13 +111,30 @@ def import_movements(db: Session, parsed: sp.ParsedStatement, card: Optional[mod
     """Save the statement's purchase/payment lines as transactions (for people who
     don't use the Gmail sync). Idempotent: each line gets a stable key made of the
     statement and the line's position, so re-importing a PDF adds nothing twice.
-    Returns how many were new."""
+    A line the app already has from elsewhere (a Gmail alert, typed by hand: same kind,
+    amount and currency within a couple of days) is skipped too; each of those stands in
+    for one line only. Returns how many were new."""
+    if not parsed.movements:
+        return 0
+    lo = min(mv.date for mv in parsed.movements) - timedelta(days=_SAME_PURCHASE_DAYS)
+    hi = max(mv.date for mv in parsed.movements) + timedelta(days=_SAME_PURCHASE_DAYS)
+    # Not lines of other imported statements: two statements never list the same purchase.
+    # Not matched by card either: the statement files every line under its main card, while
+    # Gmail may have it on an additional card of the same account.
+    others = [t for t in db.query(models.Transaction).filter(models.Transaction.date.between(lo, hi)).all()
+              if not (t.gmail_message_id or "").startswith("statement:")]
     added = 0
     for n, mv in enumerate(parsed.movements, start=1):
         # gmail_message_id is the table's unique "where did this come from" key.
         key = f"statement:{parsed.bank}:{parsed.account_last4}:{parsed.period}:{n}"
         if (db.query(models.Transaction.id).filter(models.Transaction.gmail_message_id == key).first()
                 or crud.note_resurfaced(db, key)):
+            continue
+        twin = next((t for t in others if t.transaction_type == mv.kind and t.currency == mv.currency
+                     and Decimal(str(t.amount)) == mv.amount
+                     and abs((t.date - mv.date).days) <= _SAME_PURCHASE_DAYS), None)
+        if twin is not None:
+            others.remove(twin)
             continue
         category_id = (crud.match_category_rule(db, mv.merchant) or (card.default_category_id if card else None)
                        if mv.kind == "purchase" else None)

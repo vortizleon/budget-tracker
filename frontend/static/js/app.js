@@ -74,6 +74,7 @@ const GMAIL_CHECK_MS = 30 * 60 * 1000;
 let lastGmailCheck = 0;
 
 function startGmailWatch() {
+    if (BROWSER_ONLY) return;
     checkGmailStatus();
     setInterval(checkGmailStatus, GMAIL_CHECK_MS);
     // Coming back to the tab after a while is when a dead token matters most.
@@ -133,17 +134,25 @@ async function reconnectFromBanner() {
 // so a reload stays put. Keep VIEWS in sync with SPA_VIEWS in api.py.
 // ============================================================================
 
+// Where the app lives: "/" when served by the local server; the browser-only build
+// (web/build.py) serves it from a folder, e.g. "/budget-tracker/" on GitHub Pages.
+const APP_BASE = window.APP_BASE || '/';
+// That build has no Gmail (webapp.js marks <html>; CSS hides [data-needs-gmail] there).
+const BROWSER_ONLY = document.documentElement.classList.contains('browser-only');
+
 const VIEWS = ['dashboard', 'budgets', 'transactions', 'analytics', 'forecast', 'advice', 'categories', 'cards', 'debt', 'installments', 'settings'];
 
 function viewFromPath() {
-    const name = window.location.pathname.replace(/^\/+|\/+$/g, '');
+    let path = window.location.pathname;
+    if (path.startsWith(APP_BASE)) path = path.slice(APP_BASE.length);
+    const name = path.replace(/^\/+|\/+$/g, '');
     // The demo filter hides the Debt section, so its URL lands on the dashboard.
     if (name === 'debt' && document.documentElement.dataset.demo === 'nodebt') return 'dashboard';
     return VIEWS.includes(name) ? name : 'dashboard';
 }
 
 function pathForView(viewName) {
-    return viewName === 'dashboard' ? '/' : `/${viewName}`;
+    return viewName === 'dashboard' ? APP_BASE : `${APP_BASE}${viewName}`;
 }
 
 window.addEventListener('popstate', () => showView(viewFromPath(), { push: false }));
@@ -1470,10 +1479,26 @@ function adviceQuery(format, withMerchants) {
     return params.toString();
 }
 
-// The snapshot is a normal file download from the API (Content-Disposition: attachment).
-function downloadSnapshot(format) {
+// The snapshot is a file download from the API (Content-Disposition: attachment). Fetched,
+// not navigated to, so it also works in the browser-only build, whose API isn't a server.
+async function downloadSnapshot(format) {
     const withTransactions = document.getElementById('export-transactions').checked;
-    window.location.href = `/api/export/snapshot?${adviceQuery(format, withTransactions)}`;
+    try {
+        const response = await fetch(`/api/export/snapshot?${adviceQuery(format, withTransactions)}`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const disposition = response.headers.get('Content-Disposition') || '';
+        const name = (disposition.match(/filename="?([^";]+)"?/) || [])[1] || `snapshot.${format}`;
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(await response.blob());
+        link.download = name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    } catch (error) {
+        console.error('Download snapshot failed:', error);
+        showNotification(_t('Could not download the snapshot'), 'error');
+    }
 }
 
 // Copy the snapshot as text, ready to paste into a conversation (no file involved).
@@ -3733,7 +3758,7 @@ function cdpRates() { return loadJSON('cdpRates', CDP_DEFAULT_RATES); }
 async function loadCdpInstitutions() {
     if (cdpInstitutions) return cdpInstitutions;
     try {
-        const res = await fetch('/static/data/cdp_rates.json', { cache: 'no-cache' });
+        const res = await fetch(`${APP_BASE}static/data/cdp_rates.json`, { cache: 'no-cache' });
         cdpInstitutions = (await res.json()).institutions || [];
     } catch (e) {
         console.error('Failed to load CDP rates:', e);
@@ -4350,6 +4375,7 @@ async function deleteCategorizationRule(ruleId) {
 // ============================================================================
 
 async function loadSettings() {
+    if (BROWSER_ONLY) return;          // everything loaded here is about Gmail
     try {
         const [emailSources, syncStatus, credStatus, gmail] = await Promise.all([
             API.EmailSources.getAll(),
@@ -4539,8 +4565,12 @@ async function handleStatementFiles(files, input) {
     } finally {
         if (input) input.value = '';
     }
-    // New purchases and balances: refresh whatever is on screen.
-    if (imported) await showView(currentView);
+    // New purchases and balances: refresh whatever is on screen. A statement can also add a
+    // card, and every view's card menus come from allCards.
+    if (imported) {
+        allCards = await API.Cards.getAll().catch(() => allCards);
+        await showView(currentView);
+    }
 }
 
 // A debit account statement: say what came in, what was already there and what was left out.

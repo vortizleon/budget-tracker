@@ -107,7 +107,7 @@
                         <h2 class="home-title">What shall we do today?</h2>
                         <p class="home-subtitle">Your money at a glance, and every tool one click away.</p>
                     </div>
-                    <button class="btn btn-primary home-sync" onclick="triggerSync()">
+                    <button class="btn btn-primary home-sync" onclick="triggerSync()" data-needs-gmail>
                         <span>Sync Gmail</span>
                     </button>
                 </section>
@@ -955,7 +955,7 @@
 
                 <div class="settings-grid">
                     <!-- Gmail: status, sync, credentials -->
-                    <section class="set-card set-card-gmail">
+                    <section class="set-card set-card-gmail" data-needs-gmail>
                         <header class="set-card-head">
                             <span class="set-card-icon"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><polyline points="22 6 12 13 2 6"/></svg></span>
                             <div class="set-card-titles">
@@ -1009,7 +1009,7 @@
                     </section>
 
                     <!-- Email sources -->
-                    <section class="set-card">
+                    <section class="set-card" data-needs-gmail>
                         <header class="set-card-head">
                             <span class="set-card-icon"><svg viewBox="0 0 24 24"><path d="M3 21h18"/><path d="M5 21V10"/><path d="M19 21V10"/><path d="M9 21V10"/><path d="M15 21V10"/><polygon points="12 2 21 8 3 8 12 2"/></svg></span>
                             <div class="set-card-titles">

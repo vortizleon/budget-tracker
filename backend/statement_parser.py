@@ -27,7 +27,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-PARSER_VERSION = 2
+PARSER_VERSION = 3
 
 MONTHS = {
     "ENE": 1, "FEB": 2, "MAR": 3, "ABR": 4, "MAY": 5, "JUN": 6,
@@ -37,6 +37,7 @@ MONTHS = {
 AMT = r"(\d[\d,]*\.\d{2}-?)"          # 1,234.56  or  1,234.56-  (trailing minus = negative)
 DATE = r"(\d{1,2}-[A-Z]{3}-\d{2})"     # 18-SET-26
 TOLERANCE = Decimal("0.05")
+_BAC_PURCHASE_LINE = re.compile(r"^\d{9,}\s+" + DATE + r"\s+(.*?)\s+(CRC|USD)\s+" + AMT + r"\s*$")
 
 
 class StatementError(ValueError):
@@ -244,16 +245,33 @@ def _parse_bac_section(sec: str, account_last4: str) -> ParsedStatement:
         if "CRC" not in st.amounts or key not in st.amounts["CRC"]:
             warn(f"Couldn't find the {label}.")
 
-    # --- purchase lines (for the cross-check) -------------------------------
+    # --- purchase lines: the cross-check, and the purchases themselves -----
+    # "<reference> 18-AGO-26 <merchant> CRC 1,000.00" under a "************1112 NAME" header
+    # per card. Only purchases: a payment line prints one or two amounts in colones/dollars
+    # columns that plain text can't tell apart, so payments come from the printed totals.
     start = sec.find("B) Detalle de compras")
     stop = sec.find("Total de compras del periodo")
     if start != -1 and stop != -1:
         region = sec[start:stop]
         st.card_last4s = sorted(set(re.findall(r"\*{8,}(\d{4})", region)))
         sums = {"CRC": Decimal(0), "USD": Decimal(0)}
-        for m in re.finditer(r"(?m)^\d{9,}\s+" + DATE + r"\s+.*?\s+(CRC|USD)\s+" + AMT + r"\s*$", region):
-            sums[m.group(2)] += _num(m.group(3))
-            st.purchase_lines.append((m.group(2), _num(m.group(3))))
+        card = ""
+        for line in region.splitlines():
+            header = re.match(r"\s*\*{8,}(\d{4})", line)
+            if header:
+                card = header.group(1)
+                continue
+            m = _BAC_PURCHASE_LINE.match(line)
+            if not m:
+                continue
+            cur, amount = m.group(3), _num(m.group(4))
+            sums[cur] += amount
+            st.purchase_lines.append((cur, amount))
+            when = _date(m.group(1))
+            if when:
+                st.movements.append(Movement(when, m.group(2).strip(), cur, amount, "purchase", card))
+            else:
+                warn(f"Couldn't read the date of a purchase line ({m.group(1)}).")
         for cur in ("CRC", "USD"):
             printed = st.amounts[cur].get("purchases_total")
             if printed is not None and abs(sums[cur] - printed) > TOLERANCE:

@@ -2,7 +2,9 @@
 
 A simple app that automatically imports bank receipts from Gmail and helps manage personal finances. Built for Costa Rican banks (BAC, Promerica) but the email parser and categorization rules are fully customizable for others.
 
-**macOS only.** There's no Windows support and none is planned — if you're on Windows you're on your own (WSL might work, untested).
+**Two ways to use it:**
+- **In the browser, any computer** (Mac, Windows, Linux): open the web version and upload bank statement PDFs. Nothing to install; no Gmail. See [Web version](#web-version-browser-only).
+- **Installed on a Mac**: everything, including the Gmail sync. Windows/Linux installs aren't supported.
 
 ## Stack
 
@@ -146,6 +148,16 @@ Or run the server directly without the CLI: `venv/bin/uvicorn backend.api:app --
 The app has an EN | ES switch in the sidebar header. The choice is remembered in the browser; the first time it follows the browser language. The Spanish is neutral Latin American (no tú/vos/usted: infinitives and impersonal phrasing) and amounts keep the same `1,234.50` format in both languages.
 
 How it works: the English text in `index.html` / `app.js` is the translation key, and `frontend/static/js/locales/es.js` maps it to Spanish (a missing entry just falls back to English). Static page text is translated in place; text built by JavaScript goes through `_t('...')` (`_tp` for plurals, `_tc` for the default category names). To change a Spanish string, edit `es.js`; when adding UI text, wrap it with `_t(...)` and add the entry - `tests/test_i18n.py` fails if a string has no Spanish entry or breaks the style rules. Another language would be one more file in `locales/` plus a button in the switch.
+
+## Web version (browser-only)
+
+`web/build.py` turns the app into a static site that runs the backend itself (`backend/*.py`, unchanged) in the visitor's browser, on [Pyodide](https://pyodide.org) (Python compiled to WebAssembly, MPL-2.0). `frontend/static/js/webapp.js` sends the page's `/api/...` calls to that Web Worker (`web/worker.js`) instead of a server. `.github/workflows/pages.yml` publishes it on GitHub Pages after every push to `main` (one-time setting: Settings → Pages → Source: GitHub Actions).
+
+- **Data** stays in that browser (IndexedDB), saved after every change. PDFs are read in the browser and never uploaded. The bar at the bottom downloads / restores a backup (the SQLite file), which is also how data moves to another browser or computer. Clearing the browser's site data deletes it.
+- **No Gmail**: Google's login needs a server, so Gmail routes answer 403 and the Gmail UI (`data-needs-gmail`) is hidden. Statement PDFs are the way in.
+- **One tab at a time** (a second tab says so), since each tab would hold its own copy of the database.
+- First visit downloads about 14 MB (Python + packages, cached afterwards) and took about 7 s to start on a fast connection; later visits about 3-4 s.
+- Local test: `python web/build.py /tmp/site && python -m http.server 8765 -d /tmp/site`, then open http://127.0.0.1:8765/.
 
 ## Tests / CI
 
