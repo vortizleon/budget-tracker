@@ -5,7 +5,10 @@ files, and each visitor's data stays in their own browser (IndexedDB).
     python web/build.py OUT_DIR [--base /budget-tracker/]
 
 --base is the folder the site is served from ("/" for a local test, "/<repo>/" on GitHub
-Pages). Standard library only. Local test:
+Pages). If the WEB_PASSWORD environment variable is set, the page asks for that password
+once per browser (only its SHA-256 goes into the site). That is a gate against casual
+visitors, not security: the site and this repo are public, and anyone can read the check.
+Each person's data never leaves their browser either way. Standard library only. Local test:
 
     python web/build.py /tmp/site && python -m http.server 8765 -d /tmp/site
     # open http://127.0.0.1:8765/
@@ -20,7 +23,9 @@ Layout of OUT_DIR:
     py/manifest.json       which files the worker loads and which packages it installs
 """
 import argparse
+import hashlib
 import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -57,19 +62,28 @@ def requirement_pins():
     return pins
 
 
-def page(base: str) -> str:
+PASSWORD_SALT = "budget-tracker-web:"      # same prefix in webapp.js
+
+
+def password_hash(password: str) -> str:
+    return hashlib.sha256((PASSWORD_SALT + password).encode("utf8")).hexdigest()
+
+
+def page(base: str, password: str = "") -> str:
     html = (ROOT / "frontend" / "templates" / "index.html").read_text(encoding="utf8")
     html = html.replace('"/static/', '"static/')
     # Sidebar links: /budgets -> budgets, / -> ./ (resolved against <base>).
     html = re.sub(r'href="/([a-z-]*)"', lambda m: f'href="{m.group(1) or "./"}"', html)
     head = (f'<head>\n    <base href="{base}">\n'
-            f'    <script>window.APP_BASE = {json.dumps(base)};</script>\n'
+            f'    <script>window.APP_BASE = {json.dumps(base)};'
+            + (f' window.APP_PASSWORD_SHA256 = {json.dumps(password_hash(password))};' if password else '')
+            + '</script>\n'
             f'    <script src="static/js/webapp.js"></script>')
     assert html.count("<head>") == 1
     return html.replace("<head>", head, 1)
 
 
-def build(out: Path, base: str) -> None:
+def build(out: Path, base: str, password: str = "") -> None:
     if not (base.startswith("/") and base.endswith("/")):
         raise SystemExit("--base must start and end with '/', e.g. /budget-tracker/")
     if out.exists():
@@ -79,7 +93,7 @@ def build(out: Path, base: str) -> None:
         shutil.rmtree(out)
     out.mkdir(parents=True)
 
-    html = page(base)
+    html = page(base, password)
     (out / "index.html").write_text(html, encoding="utf8")
     (out / "404.html").write_text(html, encoding="utf8")
     (out / ".nojekyll").write_text("")          # serve folders/files as they are
@@ -97,7 +111,8 @@ def build(out: Path, base: str) -> None:
         files.append(f"backend/{src.name}")
     manifest = {"bundled": BUNDLED, "packages": requirement_pins() + TRANSITIVE_PINS, "files": files}
     (out / "py" / "manifest.json").write_text(json.dumps(manifest, indent=2))
-    print(f"Built {out} (base {base}): {len(files)} backend files, packages {manifest['packages']}")
+    print(f"Built {out} (base {base}{', password gate' if password else ''}): "
+          f"{len(files)} backend files, packages {manifest['packages']}")
 
 
 if __name__ == "__main__":
@@ -105,4 +120,4 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--base", default="/")
     args = parser.parse_args()
-    build(args.out.resolve(), args.base)
+    build(args.out.resolve(), args.base, os.environ.get("WEB_PASSWORD", ""))

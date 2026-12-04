@@ -58,3 +58,13 @@ def test_worker_stubs_every_google_import_of_gmail_client():
         assert stub, f"web/worker.js has no stub for {module}"
         for name in (n.strip() for n in names.split(",")):
             assert f"{name}=" in stub.group(1), f"web/worker.js: stub {module} lacks {name}"
+
+
+def test_password_gate_ships_only_a_hash(tmp_path):
+    web_build.build(tmp_path / "out", "/", password="open sesame")
+    html = (tmp_path / "out" / "index.html").read_text(encoding="utf8")
+    assert web_build.password_hash("open sesame") in html and "open sesame" not in html
+
+
+def test_no_password_no_gate(site):
+    assert "APP_PASSWORD_SHA256" not in (site / "index.html").read_text(encoding="utf8")

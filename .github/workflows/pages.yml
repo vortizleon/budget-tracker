@@ -3,10 +3,11 @@ name: Web version (GitHub Pages)
 # Publishes the browser-only build (web/build.py) at https://<owner>.github.io/<repo>/
 # after every push to main. It's a static site: each visitor's data stays in their own
 # browser. Needs one setting, once: Settings -> Pages -> Source: "GitHub Actions".
+# Optional secret WEB_PASSWORD puts a basic password prompt in front (not real security).
 # Not a check on pull requests: it never blocks a merge.
 on:
   push:
-    branches: [main]
+    branches: [main, web-wasm-prototype]   # TEMP: test from the branch before merging - remove
   workflow_dispatch:
 
 permissions:
@@ -33,6 +34,9 @@ jobs:
       - id: pages
         uses: actions/configure-pages@v6.0.0
       - name: Build the site
+        # Optional repo secret WEB_PASSWORD: a basic password prompt (see web/build.py).
+        env:
+          WEB_PASSWORD: ${{ secrets.WEB_PASSWORD }}
         run: python web/build.py _site --base "${{ steps.pages.outputs.base_path }}/"
       - uses: actions/upload-pages-artifact@v5.0.0
         with:

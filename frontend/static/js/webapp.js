@@ -104,6 +104,49 @@
         location.reload();
     }
 
+    // --- Password gate (only when the build set one) -------------------------
+    // Not security: the hash is in this page and the code is public. It keeps casual
+    // visitors out while the app is being tested; nobody's data is on the site anyway.
+    const PASSWORD_SALT = 'budget-tracker-web:';      // same prefix in web/build.py
+    const PASSWORD_KEY = 'webapp-password';
+
+    async function sha256(text) {
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+        return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    function buildGate() {
+        const expected = window.APP_PASSWORD_SHA256;
+        if (!expected || localStorage.getItem(PASSWORD_KEY) === expected) return;
+        const gate = document.createElement('div');
+        gate.className = 'webapp-overlay webapp-gate';
+        gate.innerHTML = `
+            <p></p>
+            <form>
+                <input type="password" autocomplete="current-password" required>
+                <button type="submit" class="btn btn-primary"></button>
+            </form>
+            <p class="webapp-gate-error" hidden></p>`;
+        gate.querySelector('p').textContent = _t('This app is private for now. Enter the password.');
+        gate.querySelector('input').placeholder = _t('Password');
+        gate.querySelector('button').textContent = _t('Open the app');
+        const error = gate.querySelector('.webapp-gate-error');
+        error.textContent = _t('Wrong password');
+        gate.querySelector('form').addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const input = gate.querySelector('input');
+            if (await sha256(PASSWORD_SALT + input.value) === expected) {
+                localStorage.setItem(PASSWORD_KEY, expected);
+                gate.remove();
+            } else {
+                error.hidden = false;
+                input.select();
+            }
+        });
+        document.body.appendChild(gate);
+        gate.querySelector('input').focus();
+    }
+
     function buildUi() {
         const style = document.createElement('style');
         style.textContent = `
@@ -116,6 +159,11 @@
                 border-radius: 50%; animation: webapp-spin 1s linear infinite; }
             .webapp-error .webapp-spinner { display: none; }
             .webapp-error p { color: #dc2626; }
+            .webapp-gate { z-index: 10001; }
+            .webapp-gate form { display: flex; gap: .5rem; }
+            .webapp-gate input { font: inherit; padding: .45rem .7rem; border: 1px solid #8886; border-radius: 8px;
+                background: transparent; color: inherit; }
+            .webapp-gate-error { color: #dc2626; }
             @keyframes webapp-spin { to { transform: rotate(360deg); } }
             .webapp-bar { position: fixed; right: 12px; bottom: 12px; z-index: 900; display: flex; gap: .5rem;
                 align-items: center; flex-wrap: wrap; justify-content: flex-end; max-width: calc(100vw - 24px);
@@ -149,6 +197,7 @@
         load.addEventListener('click', () => input.click());
         bar.append(note, save, load, input);
         document.body.appendChild(bar);
+        buildGate();
     }
 
     function start() {
