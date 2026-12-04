@@ -33,10 +33,10 @@
             const saved = localStorage.getItem(STORAGE_KEY);
             if (SUPPORTED.includes(saved)) return saved;
         } catch (error) {
-            // localStorage unavailable - fall through to the browser language.
+            // localStorage unavailable - use the default.
         }
-        const browser = (navigator.languages && navigator.languages[0]) || navigator.language || 'en';
-        return browser.toLowerCase().startsWith('es') ? 'es' : 'en';
+        // Spanish by default (the app is made for Costa Rica); English only when picked.
+        return 'es';
     }
 
     let lang = detectLanguage();

@@ -266,9 +266,41 @@ function setupNavigation() {
             if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
             e.preventDefault();
             const view = link.getAttribute('data-view');
+            closeMobileNav();
             showView(view);
         });
     });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && document.body.classList.contains('nav-open')) closeMobileNav();
+    });
+    // Rotating a phone / widening the window past the drawer breakpoint closes the drawer.
+    window.matchMedia('(min-width: 769px)').addEventListener('change', (e) => { if (e.matches) closeMobileNav(); });
+    window.addEventListener('i18n:change', updateMobileTopbarTitle);
+}
+
+// Phone widths: the sidebar is a drawer opened from the top bar's menu button.
+function setMobileNav(open) {
+    document.body.classList.toggle('nav-open', open);
+    const button = document.getElementById('mobile-menu-btn');
+    if (button) {
+        button.setAttribute('aria-expanded', String(open));
+        button.setAttribute('aria-label', open ? _t('Close menu') : _t('Open menu'));
+    }
+}
+
+function toggleMobileNav() {
+    setMobileNav(!document.body.classList.contains('nav-open'));
+}
+
+function closeMobileNav() {
+    setMobileNav(false);
+}
+
+// The top bar shows the current section's name (the sidebar link's text).
+function updateMobileTopbarTitle() {
+    const title = document.getElementById('mobile-topbar-title');
+    const active = document.querySelector('.nav-link.active .nav-text');
+    if (title) title.textContent = active ? active.textContent : '';
 }
 
 async function showView(viewName, { push = true } = {}) {
@@ -297,6 +329,7 @@ async function showView(viewName, { push = true } = {}) {
     if (activeLink) {
         activeLink.classList.add('active');
     }
+    updateMobileTopbarTitle();
 
     currentView = viewName;
 
@@ -1173,7 +1206,7 @@ function renderPositions() {
             ${summary(p.card_id, p.card_name, `${due}${due ? ' · ' : ''}${_t('{period} statement', { period: p.period })}`,
                 debtStack(Math.max(debtNum(p.balance_now_crc), 0), Math.max(debtNum(p.balance_now_usd), 0), formatCurrency(0, 'CRC')))}
             <div class="drow-body">
-                <table class="dtable">
+                <div class="table-scroll"><table class="dtable">
                     <thead><tr><th></th><th>CRC</th><th>USD</th></tr></thead>
                     <tbody>
                     ${row(_t('Statement balance'), p.statement_balance_crc, p.statement_balance_usd)}
@@ -1183,7 +1216,7 @@ function renderPositions() {
                     ${row(_t('Owed now (estimate)'), p.balance_now_crc, p.balance_now_usd, 'strong')}
                     ${togo}
                     </tbody>
-                </table>
+                </table></div>
                 ${debtPlanBlock(p.card_id)}
                 <div class="drow-actions">
                     <button type="button" class="link-btn" onclick="showCardPayments(${p.card_id})">${_tp(n, 'See {n} payment', 'See {n} payments')}</button>
@@ -1298,7 +1331,7 @@ function renderPayments() {
             per[p.card_id] = per[p.card_id] || { CRC: 0, USD: 0 };
             per[p.card_id][p.currency] += debtNum(p.amount);
         });
-        byCard = `<table class="dtable dbycard">
+        byCard = `<div class="table-scroll"><table class="dtable dbycard">
             <thead><tr><th>${_t('By card')}</th><th>CRC</th><th>USD</th></tr></thead>
             <tbody>${Object.entries(per)
                 .sort((a, b) => (b[1].CRC + b[1].USD * rate) - (a[1].CRC + a[1].USD * rate))
@@ -1306,7 +1339,7 @@ function renderPayments() {
                     <td><button type="button" class="link-btn link-plain" onclick="setPaymentFilter({ card: ${id} })">${escapeHtml(nameOf(Number(id)))}</button></td>
                     <td class="${f.currency === 'USD' ? 'is-dim' : ''}">${v.CRC ? debtMoney(v.CRC, 'CRC') : '<span class="dmuted">—</span>'}</td>
                     <td class="${f.currency === 'CRC' ? 'is-dim' : ''}">${v.USD ? debtMoney(v.USD, 'USD') : '<span class="dmuted">—</span>'}</td>
-                </tr>`).join('')}</tbody></table>`;
+                </tr>`).join('')}</tbody></table></div>`;
     }
 
     document.getElementById('payments-summary').innerHTML = `
@@ -1370,7 +1403,7 @@ function renderStatementHistory(list) {
         const [y, m] = period.split('-').map(Number);
         return new Date(y, m - 1, 1).toLocaleString(I18N.locale(), { month: 'short', year: 'numeric' });
     };
-    document.getElementById('statement-history').innerHTML = `<table class="dtable statement-history-table">
+    document.getElementById('statement-history').innerHTML = `<div class="table-scroll"><table class="dtable statement-history-table">
         <tr><th>${_t('Month')}</th><th>${_t('Card')}</th><th>${_t('Balance at cut')}</th><th>${_t('Interest charged')}</th>
             <th>${_t('Insurance')}</th><th>${_t('Paid this cycle')}</th><th></th></tr>
         ${list.map(st => `<tr>
@@ -1383,7 +1416,7 @@ function renderStatementHistory(list) {
             <td>${both(st.payments_crc, st.payments_usd)}</td>
             <td><button class="icon-btn" onclick="removeStatement(${st.id})" title="${_t('Delete')}" aria-label="${_t('Delete')}">${ICONS.trash}</button></td>
         </tr>${st.status !== 'ok' ? `<tr><td colspan="7"><ul class="statement-warnings">${(st.warnings || []).map(w => `<li>${escapeHtml(_t(w))}</li>`).join('')}</ul></td></tr>` : ''}`).join('')}
-    </table>`;
+    </table></div>`;
 }
 
 async function removeStatement(id) {
@@ -1642,11 +1675,11 @@ function renderCostOfDebt(d) {
                 period: d.period, amount: money(d.monthly_cost_crc), rate: num(d.usd_to_crc_rate),
             })}</p>
             <div class="dstats dcost-stats">${stats.join('')}</div>
-            <table class="dtable dcost-table">
+            <div class="table-scroll"><table class="dtable dcost-table">
                 <thead><tr><th>${_t('Card')}</th><th>${_t('Unpaid from the statement')}</th><th>${_t('Annual rate')}</th>
                     <th>${_t('Interest per month now')}</th><th>${_t('If the next one is not paid in full')}</th></tr></thead>
                 <tbody>${cardRows}</tbody>
-            </table>
+            </table></div>
             ${advice.length ? `<ul class="debt-advice">${advice.map(a => `<li>${a}</li>`).join('')}</ul>` : ''}
             <div id="debt-cost-chart"></div>
         </div>`;
@@ -5221,7 +5254,7 @@ function renderInstallmentSim() {
     }
 
     el.innerHTML = `
-        <table class="dtable dsim-table">
+        <div class="table-scroll"><table class="dtable dsim-table">
             <thead><tr><th></th><th>${_t('Next statement payment')}</th><th>${_t('Then per month')}</th><th>${_t('Total cost')}</th></tr></thead>
             <tbody>
                 <tr><td>${_t('Pay everything in full')}</td><td>${money(nextPayment)}</td><td><span class="dmuted">—</span></td><td>${money(0)}</td></tr>
@@ -5234,7 +5267,7 @@ function renderInstallmentSim() {
                     <td>${money(cuota)}<br><span class="dmuted">${carry.months ? _tp(carry.months, '{n} month', '{n} months') : _t('never paid off')}</span></td>
                     <td>${money(carry.totalInterest)}<br><span class="dmuted">${_t('interest')}</span></td></tr>` : ''}
             </tbody>
-        </table>
+        </table></div>
         <ul class="dsim-notes">
             <li>${_t('The fee works out to about {rate}% a year{compare}.', {
                 rate: equivalent.toFixed(1),
