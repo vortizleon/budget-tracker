@@ -15,7 +15,8 @@ ES_JS = STATIC / "locales" / "es.js"
 
 # English on purpose: same in both languages (brand, currency codes, units, symbols).
 # The language switch itself is labelled in each language, so it never changes.
-SAME_IN_BOTH = {"Budget Tracker", "CRC", "USD", "Color", "Tasa Cero", "+ Tasa Cero", "EN", "ES", "English", "Español"}
+SAME_IN_BOTH = {"Budget Tracker", "CRC", "USD", "Color", "Tasa Cero", "+ Tasa Cero", "EN", "ES", "English", "Español",
+                "© 2026 by @lilqplaxy -", "V. Ortiz León"}   # the author's credit, never translated
 
 
 def load_es():
