@@ -11,6 +11,11 @@
 // the backend (py/backend.zip) are served by the site itself.
 import { loadPyodide } from "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs";
 
+// Set by web/build.py, also written into py/manifest.json. GitHub Pages lets browsers keep
+// files for 10 minutes, so right after a deploy this (cached) worker can meet a newer
+// manifest whose files it doesn't know: then it asks the page to refresh instead of failing.
+const BUILD = "dev";
+
 const PYODIDE_URL = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
 const ROOT = new URL("../", import.meta.url);        // the site root, next to py/ and static/
 
@@ -141,7 +146,12 @@ async function boot() {
         [path.split("/").pop(), await (await fetchSite(path)).arrayBuffer()])));   // versioned names: normal caching
     wheelsReady.catch(() => {});        // reported when awaited below
     archiveReady.catch(() => {});
+    const current = manifestReady.then((m) => {
+        if (m.build !== BUILD) postMessage({ type: "stale", build: BUILD, deployed: m.build });
+        return m.build === BUILD;
+    });
     py = await loadPyodide({ indexURL: PYODIDE_URL });
+    if (!(await current)) throw new StaleWorker();
 
     progress("data");
     py.FS.mkdirTree("/data");
@@ -173,7 +183,10 @@ async function boot() {
     postMessage({ type: "ready", ms: Math.round(performance.now() - t0) });
 }
 
+class StaleWorker extends Error {}
+
 const ready = boot().catch((e) => {
+    if (e instanceof StaleWorker) return new Promise(() => {});   // the page is reloading
     postMessage({ type: "fatal", error: String(e && e.message || e) });
     throw e;
 });

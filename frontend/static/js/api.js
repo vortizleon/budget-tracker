@@ -691,6 +691,17 @@ const MaintenanceAPI = {
             method: 'POST',
         });
     },
+
+    /**
+     * Erase all data and start like a fresh install (Settings > Start from zero).
+     * @returns {Promise<object>} { backup, categories }
+     */
+    async resetEverything() {
+        return apiRequest('/api/maintenance/reset', {
+            method: 'POST',
+            body: JSON.stringify({ confirm: 'DELETE EVERYTHING' }),
+        });
+    },
 };
 
 // ============================================================================
