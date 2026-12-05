@@ -6,25 +6,33 @@ window.I18N_ES = {
 
   // ===== Static page (index.html) =====
 
-  // --- Settings: start from zero
-  "Start from zero": "Empezar de cero",
-  "Erase everything and leave the app as freshly installed.": "Borrar todo y dejar la app como recién instalada.",
-  "Erase all data": "Borrar todos los datos",
-  "Transactions, cards, budgets, statements, income and card rates. The default categories and bank senders come back; the Gmail connection stays.": "Transacciones, tarjetas, presupuestos, estados de cuenta, ingresos y tasas de las tarjetas. Las categorías y los remitentes predeterminados vuelven; la conexión con Gmail se mantiene.",
-  "Erase…": "Borrar…",
-  "ERASE": "BORRAR",
-  "This erases all transactions, cards, budgets, statements, income and card rates.": "Esto borra todas las transacciones, tarjetas, presupuestos, estados de cuenta, ingresos y tasas de las tarjetas.",
-  "Nothing is kept in this browser: download a backup first if it might be needed.": "No queda ninguna copia en este navegador: descargar un respaldo antes si podría hacer falta.",
-  "A copy of the current data is saved in the backups folder first.": "Antes se guarda una copia de los datos actuales en la carpeta backups.",
-  "Type {word} to confirm.": "Escribir {word} para confirmar.",
-  "Nothing was erased: the word didn't match.": "No se borró nada: la palabra no coincide.",
-  "Everything was erased. Starting from zero.": "Se borró todo. Empezando de cero.",
-  "Could not erase the data: {error}": "No se pudieron borrar los datos: {error}",
-  "Missing confirmation": "Falta la confirmación",
-  "A Gmail sync is running - try again when it finishes": "Hay una sincronización de Gmail en curso; intentar de nuevo cuando termine",
+  // --- Income: gross salary and Costa Rica deductions
+  "The amount is": "El monto es",
+  "Net (after deductions)": "Neto (con rebajos)",
+  "Gross (before deductions)": "Bruto (sin rebajos)",
+  "Amount received": "Monto recibido",
+  "What reached the account, after CCSS, income tax and other deductions.": "Lo que llegó a la cuenta, después de CCSS, impuesto al salario y otros rebajos.",
+  "Gross salary": "Salario bruto",
+  "Paid": "Se paga",
+  "Once a month": "Una vez al mes",
+  "Twice a month": "Dos veces al mes (quincenal)",
+  "Children (tax credit)": "Hijos (crédito fiscal)",
+  "Spouse (tax credit)": "Cónyuge (crédito fiscal)",
+  "Solidarity association (%)": "Asociación solidarista (%)",
+  "Other deductions": "Otros rebajos",
+  "Loans, savings...": "Préstamos, ahorros...",
+  "CCSS - health (SEM)": "CCSS: salud (SEM)",
+  "CCSS - pension (IVM)": "CCSS: pensión (IVM)",
+  "Banco Popular (LPT)": "Banco Popular (LPT)",
+  "Income tax": "Impuesto al salario",
+  "Solidarity association": "Asociación solidarista",
+  "Type the gross salary to see the deductions.": "Escribir el salario bruto para ver los rebajos.",
+  "Net (what arrives)": "Neto (lo que llega)",
+  "Using the {year} rates: check whether they changed this year.": "Se usan las tasas de {year}: revisar si cambiaron este año.",
+  "{year} rates: CCSS 10.83% and Hacienda's salary tax brackets. The employer may round or split the tax slightly differently.": "Tasas {year}: CCSS 10,83% y tramos del impuesto al salario de Hacienda. El patrono puede redondear o repartir el impuesto un poco distinto.",
+  "The deductions are larger than the salary - check the amounts.": "Los rebajos son mayores que el salario: revisar los montos.",
+  "gross {amount}": "bruto {amount}",
 
-  // --- Web version: newer deploy than the cached files
-  "Updating to the latest version…": "Actualizando a la última versión…",
 
   // --- Categories: add the defaults
   "+ Default categories": "+ Categorías predeterminadas",

@@ -963,8 +963,112 @@ function ordinal(n) {
     return `${n}${suffix}`;
 }
 
+// ---- Income form: net amount, or a gross salary with Costa Rica deductions ----
+// The choices (mode, pay period, credits, association %) are remembered for next time.
+const SALARY_PREFS_KEY = 'salary-prefs';
+let incomeMode = 'net';
+let salaryBreakdown = null;      // last result for the current inputs, or null
+let salaryTimer = null;
+let salaryTicket = 0;
+
+function loadSalaryPrefs() {
+    try { return JSON.parse(localStorage.getItem(SALARY_PREFS_KEY)) || {}; } catch (error) { return {}; }
+}
+
+function saveSalaryPrefs() {
+    try {
+        localStorage.setItem(SALARY_PREFS_KEY, JSON.stringify({
+            mode: incomeMode,
+            period: document.getElementById('income-period').value,
+            children: document.getElementById('income-children').value,
+            spouse: document.getElementById('income-spouse').checked,
+            association: document.getElementById('income-association').value,
+        }));
+    } catch (error) { /* storage unavailable - nothing to remember */ }
+}
+
+function setIncomeMode(mode) {
+    incomeMode = mode;
+    const gross = mode === 'gross';
+    document.querySelectorAll('#income-mode button').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+    document.getElementById('income-gross-fields').hidden = !gross;
+    document.getElementById('income-amount-group').hidden = gross;
+    document.getElementById('income-amount').required = !gross;
+    document.getElementById('income-gross').required = gross;
+    // The rates are in colones.
+    const currency = document.getElementById('income-currency');
+    if (gross) currency.value = 'CRC';
+    currency.disabled = gross;
+    if (gross) updateSalaryBreakdown();
+}
+
+function salaryInputs() {
+    return {
+        gross: parseFloat(document.getElementById('income-gross').value) || 0,
+        date: document.getElementById('income-date').value,
+        period: document.getElementById('income-period').value,
+        children: parseInt(document.getElementById('income-children').value, 10) || 0,
+        spouse: document.getElementById('income-spouse').checked,
+        association_pct: parseFloat(document.getElementById('income-association').value) || 0,
+        other: parseFloat(document.getElementById('income-other').value) || 0,
+    };
+}
+
+function scheduleSalaryBreakdown() {
+    clearTimeout(salaryTimer);
+    salaryTimer = setTimeout(updateSalaryBreakdown, 150);
+}
+
+const SALARY_LINE_LABELS = {
+    sem: 'CCSS - health (SEM)',
+    ivm: 'CCSS - pension (IVM)',
+    banco_popular: 'Banco Popular (LPT)',
+    income_tax: 'Income tax',
+    association: 'Solidarity association',
+    other: 'Other deductions',
+};
+
+async function updateSalaryBreakdown() {
+    clearTimeout(salaryTimer);
+    const box = document.getElementById('income-breakdown');
+    const input = salaryInputs();
+    const ticket = ++salaryTicket;
+    salaryBreakdown = null;
+    if (!(input.gross > 0) || !input.date) {
+        box.innerHTML = `<p class="field-hint">${_t('Type the gross salary to see the deductions.')}</p>`;
+        return null;
+    }
+    try {
+        const result = await API.Income.salaryBreakdown(input);
+        if (ticket !== salaryTicket) return null;          // a newer edit is on its way
+        salaryBreakdown = { input, result };
+        const pct = (rate) => rate === null ? '' : ` <span class="sb-rate">${parseFloat(rate).toLocaleString(I18N.locale(), { maximumFractionDigits: 2 })}%</span>`;
+        const negative = parseFloat(result.net) < 0;
+        box.innerHTML = `
+            <div class="sb-row"><span>${_t('Gross salary')}</span><span class="money-value">${formatCurrency(result.gross, 'CRC')}</span></div>
+            ${result.lines.map(l => `
+                <div class="sb-row sb-deduction"><span>− ${escapeHtml(_t(SALARY_LINE_LABELS[l.key] || l.key))}${pct(l.rate)}</span>
+                    <span class="money-value">${formatCurrency(l.amount, 'CRC')}</span></div>`).join('')}
+            <div class="sb-row sb-net${negative ? ' negative' : ''}"><span>${_t('Net (what arrives)')}</span><span class="money-value">${formatCurrency(result.net, 'CRC')}</span></div>
+            <p class="field-hint">${result.outdated
+                ? _t('Using the {year} rates: check whether they changed this year.', { year: result.rates_year })
+                : _t('{year} rates: CCSS 10.83% and Hacienda\'s salary tax brackets. The employer may round or split the tax slightly differently.', { year: result.rates_year })}</p>`;
+        return salaryBreakdown;
+    } catch (error) {
+        if (ticket === salaryTicket) box.innerHTML = `<p class="field-hint negative">${escapeHtml(_t(error.message))}</p>`;
+        return null;
+    }
+}
+
 function showIncomeModal() {
     document.getElementById('income-form').reset();
+    document.getElementById('income-breakdown').innerHTML = '';
+    salaryBreakdown = null;
+    const prefs = loadSalaryPrefs();
+    if (prefs.period) document.getElementById('income-period').value = prefs.period;
+    if (prefs.children !== undefined) document.getElementById('income-children').value = prefs.children;
+    document.getElementById('income-spouse').checked = !!prefs.spouse;
+    if (prefs.association) document.getElementById('income-association').value = prefs.association;
 
     // Default the date into the month being viewed (today if it's the current month).
     const today = formatDateForInput(new Date());
@@ -974,6 +1078,8 @@ function showIncomeModal() {
     const count = currentBudgetOverview ? currentBudgetOverview.income_entries.length : 0;
     document.getElementById('income-description').value = _t('{ordinal} paycheck', { ordinal: ordinal(count + 1) });
 
+    setIncomeMode(prefs.mode === 'gross' ? 'gross' : 'net');
+
     document.getElementById('modal-overlay').style.display = 'block';
     document.getElementById('modal-income').style.display = 'block';
 }
@@ -981,11 +1087,28 @@ function showIncomeModal() {
 async function saveIncome(event) {
     event.preventDefault();
 
+    let amount = parseFloat(document.getElementById('income-amount').value);
+    let description = document.getElementById('income-description').value || null;
+    if (incomeMode === 'gross') {
+        // Always from the current inputs (a pending recalculation could still be waiting).
+        const done = await updateSalaryBreakdown();
+        if (!done) return;
+        amount = parseFloat(done.result.net);
+        if (!(amount > 0)) {
+            showNotification(_t('The deductions are larger than the salary - check the amounts.'), 'error');
+            return;
+        }
+        description = `${description || _t('Salary')} · ${_t('gross {amount}', { amount: formatCurrency(done.result.gross, 'CRC') })}`;
+        saveSalaryPrefs();
+    } else {
+        saveSalaryPrefs();
+    }
+
     const data = {
         date: document.getElementById('income-date').value,
-        amount: parseFloat(document.getElementById('income-amount').value),
+        amount,
         currency: document.getElementById('income-currency').value,
-        description: document.getElementById('income-description').value || null,
+        description,
         pending: document.getElementById('income-pending').checked,
         // Money owed back is never salary.
         is_extra: document.getElementById('income-extra').checked || document.getElementById('income-pending').checked,

@@ -853,6 +853,17 @@ const IncomeAPI = {
     },
 
     /**
+     * Costa Rica deductions for a gross salary payment (CCSS, income tax, association, other)
+     * @param {object} data - {gross, date, period, children, spouse, association_pct, other}
+     */
+    async salaryBreakdown(data) {
+        return apiRequest('/api/income/salary-breakdown', {
+            method: 'POST',
+            body: JSON.stringify(data),
+        });
+    },
+
+    /**
      * Log a received payment
      * @param {object} data - {date, amount, currency, description}
      */
