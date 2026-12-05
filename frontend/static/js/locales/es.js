@@ -6,6 +6,10 @@ window.I18N_ES = {
 
   // ===== Static page (index.html) =====
 
+  // --- Statement upload: privacy note
+  "Private: the PDF is <strong>not</strong> uploaded or stored anywhere, and nobody else can see it. It is read inside this browser, and what it brings in is saved only in this browser.": "Privado: el PDF <strong>no</strong> se sube ni se guarda en ningún lado, y nadie más puede verlo. Se lee dentro de este navegador, y lo que trae se guarda solo en este navegador.",
+  "Private: the PDF is <strong>not</strong> uploaded anywhere, and nobody else can see it. It is read on this computer, and what it brings in stays on this computer.": "Privado: el PDF <strong>no</strong> se sube a ningún lado, y nadie más puede verlo. Se lee en esta computadora, y lo que trae se queda en esta computadora.",
+
   // --- Settings: start from zero; web version update (#28, lost in the #29 merge)
   "Start from zero": "Empezar de cero",
   "Erase everything and leave the app as freshly installed.": "Borrar todo y dejar la app como recién instalada.",

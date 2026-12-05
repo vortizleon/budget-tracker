@@ -2461,3 +2461,11 @@ details.maintenance-action .date-range-row .input {
 .sb-net { border-top: 1px solid var(--border-color); margin-top: 6px; padding-top: 8px; font-weight: 700; font-size: 15px; }
 .sb-net.negative { color: var(--danger); }
 .salary-breakdown .field-hint { margin-top: 8px; }
+
+/* Statement upload: privacy note (one text for the browser version, one for the local app) */
+.import-privacy { display: flex; gap: 8px; align-items: flex-start; margin: 10px 4px 0; font-size: 12.5px; color: var(--text-secondary); line-height: 1.45; }
+.import-privacy svg { flex-shrink: 0; width: 15px; height: 15px; margin-top: 1px; fill: none; stroke: var(--success); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.import-privacy strong { color: var(--text-primary); }
+.web-only { display: none; }
+html.browser-only .web-only { display: inline; }
+html.browser-only .local-only { display: none; }
