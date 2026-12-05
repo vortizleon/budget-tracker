@@ -136,3 +136,27 @@ def test_unpinned_requirement_is_refused(tmp_path):
 def test_pages_workflow_ships_wheels():
     workflow = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf8")
     assert "web/build.py" in workflow and "--no-wheels" not in workflow
+
+
+# --- A cached worker from an older deploy must notice and refresh, not fail ---
+
+def test_worker_and_manifest_carry_the_same_build_id(site):
+    manifest = json.loads((site / "py" / "manifest.json").read_text())
+    worker = (site / "web" / "worker.js").read_text(encoding="utf8")
+    assert re.fullmatch(r"[0-9a-f]{12}", manifest["build"])
+    assert f'const BUILD = "{manifest["build"]}";' in worker and 'const BUILD = "dev"' not in worker
+    assert "m.build !== BUILD" in worker and '"stale"' in worker
+
+
+def test_build_id_is_stable_for_the_same_sources(site, tmp_path):
+    import os, time
+    os.utime(ROOT / "backend" / "api.py", (time.time(), time.time()))      # a fresh checkout
+    web_build.build(tmp_path / "again", "/budget-tracker/", wheels=False)
+    first = json.loads((site / "py" / "manifest.json").read_text())["build"]
+    assert json.loads((tmp_path / "again" / "py" / "manifest.json").read_text())["build"] == first
+
+
+def test_page_refreshes_once_on_a_stale_worker():
+    webapp = (ROOT / "frontend" / "static" / "js" / "webapp.js").read_text(encoding="utf8")
+    assert "data.type === 'stale'" in webapp and "cache: 'reload'" in webapp
+    assert "REFRESHED_KEY" in webapp          # one try per tab session, no reload loop

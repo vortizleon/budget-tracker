@@ -38,7 +38,10 @@
     function onWorkerMessage({ data }) {
         if (data.type === 'progress') {
             setOverlay(STEPS[data.step] || overlayText);
+        } else if (data.type === 'stale') {
+            refreshAndReload(data);
         } else if (data.type === 'ready') {
+            try { sessionStorage.removeItem(REFRESHED_KEY); } catch (error) { /* ignore */ }
             markReady();
             hideOverlay();
         } else if (data.type === 'fatal') {
@@ -51,6 +54,29 @@
             pending.get(data.id)(data);
             pending.delete(data.id);
         }
+    }
+
+    // Right after a deploy the browser may still hold the previous version's files (GitHub
+    // Pages lets it keep them 10 minutes): the worker notices its build differs from the
+    // deployed manifest. Re-download this page's own files into the cache and reload, once
+    // per tab session - if that didn't help, show the error instead of looping.
+    const REFRESHED_KEY = 'webapp-refreshed';
+    async function refreshAndReload(data) {
+        console.warn(`Cached app ${data.build}, deployed ${data.deployed}: refreshing`);
+        let tried = false;
+        try { tried = sessionStorage.getItem(REFRESHED_KEY) === data.deployed; } catch (error) { /* ignore */ }
+        if (tried) {
+            setOverlay("Couldn't start the app. Check the internet connection and reload the page.", true);
+            return;
+        }
+        try { sessionStorage.setItem(REFRESHED_KEY, data.deployed); } catch (error) { /* ignore */ }
+        setOverlay('Updating to the latest version…');
+        if (worker) worker.terminate();
+        const own = [location.href, `${BASE}web/worker.js`,
+            ...[...document.querySelectorAll('script[src], link[rel="stylesheet"][href]')].map((el) => el.src || el.href)]
+            .filter((url) => new URL(url, location.href).origin === location.origin);
+        await Promise.all(own.map((url) => realFetch(url, { cache: 'reload' }).catch(() => {})));
+        location.reload();
     }
 
     // The app calls fetch('/api/...') as it would against the local server.

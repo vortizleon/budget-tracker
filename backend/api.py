@@ -1140,6 +1140,21 @@ def _run_sync(sync_request: schemas.SyncRequest, db: Session):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.post("/api/maintenance/reset")
+def reset_everything(body: dict, db: Session = Depends(get_db)):
+    """Erase all data and start like a fresh install (backend/reset.py). Needs
+    {"confirm": "DELETE EVERYTHING"}; refused while a Gmail sync is running."""
+    from . import reset
+    if body.get("confirm") != reset.CONFIRMATION:
+        raise HTTPException(status_code=400, detail="Missing confirmation")
+    if not _sync_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="A Gmail sync is running - try again when it finishes")
+    try:
+        return reset.reset_all(db)
+    finally:
+        _sync_lock.release()
+
+
 @app.post("/api/maintenance/recategorize")
 def recategorize_transactions(all: bool = False, db: Session = Depends(get_db)):
     """Re-apply categorization rules to existing transactions - mirrors

@@ -158,18 +158,30 @@ def build(out: Path, base: str, password: str = "", wheels: bool = True) -> None
 
     shutil.copytree(ROOT / "frontend" / "static", out / "static",
                     ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
-    (out / "web").mkdir()
-    shutil.copy2(ROOT / "web" / "worker.js", out / "web" / "worker.js")
 
     files = [f"backend/{src.name}" for src in sorted((ROOT / "backend").glob("*.py"))]
     (out / "py").mkdir()
     with zipfile.ZipFile(out / "py" / "backend.zip", "w", zipfile.ZIP_DEFLATED) as archive:
         for file in files:
-            archive.write(ROOT / file, file)
+            # Fixed timestamps: the same sources give the same archive (and build id) on
+            # any checkout, so an unchanged deploy doesn't make every visitor refresh.
+            info = zipfile.ZipInfo(file, date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(info, (ROOT / file).read_bytes())
     packages = requirement_pins() + TRANSITIVE_PINS
     wheel_files = fetch_wheels(packages, out / "py" / "wheels") if wheels else []
     manifest = {"bundled": BUNDLED, "packages": packages, "files": files, "archive": "py/backend.zip",
                 "wheels": [f"py/wheels/{name}" for name in wheel_files]}
+    # Build id: changes whenever the worker, the backend or the package set changes. The
+    # worker carries it too, so a cached worker can tell it's older than the deployed site.
+    worker = (ROOT / "web" / "worker.js").read_text(encoding="utf8")
+    digest = hashlib.sha256(worker.encode("utf8") + json.dumps(manifest, sort_keys=True).encode("utf8")
+                            + (out / "py" / "backend.zip").read_bytes())
+    manifest["build"] = digest.hexdigest()[:12]
+    assert worker.count('const BUILD = "dev";') == 1
+    (out / "web").mkdir()
+    (out / "web" / "worker.js").write_text(worker.replace('const BUILD = "dev";', f'const BUILD = "{manifest["build"]}";'),
+                                           encoding="utf8")
     (out / "py" / "manifest.json").write_text(json.dumps(manifest, indent=2))
     print(f"Built {out} (base {base}{', password gate' if password else ''}): "
           f"{len(files)} backend files in one archive, packages {packages}"
